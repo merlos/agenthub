@@ -52,7 +52,7 @@ as DMGs, not published to the Mac App Store.
 
 ## Requirements
 
-- Node.js 20 or newer
+- A supported Node.js release: 22.12+, 24, or 26+
 - Rust stable
 - Git
 - The [Tauri 2 system dependencies](https://v2.tauri.app/start/prerequisites/) for your operating system

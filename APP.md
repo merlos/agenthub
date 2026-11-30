@@ -24,6 +24,10 @@ alter the application UI or regular screenshot captures.
 
 ## Packaging
 
+Source development and frontend tests require a supported Node.js release
+(22.12+, 24, or 26+). The combined frontend test suite requires both root and
+website dependencies, including Astro's shared TypeScript configuration.
+
 The homepage navigation distinguishes Documentation, Installation, and Download.
 Install Agenthub links open the documentation's installation guide; Download
 opens the dedicated package download page. The documentation homepage presents

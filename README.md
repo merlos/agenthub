@@ -9,7 +9,7 @@ OpenAI-compatible endpoints while keeping provider credentials in one place.
 
 ## Development
 
-Requirements: Node.js 20+, Rust stable, and the [Tauri 2 system
+Requirements: a supported Node.js release (22.12+, 24, or 26+), Rust stable, and the [Tauri 2 system
 dependencies](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
@@ -17,8 +17,15 @@ npm install
 npm run tauri dev
 ```
 
-For frontend-only development, run `npm run dev`. Build with `npm run build`
-and run tests with `npm test`.
+For frontend-only development, run `npm run dev`. Build with `npm run build`.
+The combined frontend test suite includes website download logic and needs
+both dependency sets, because the website TypeScript config extends Astro:
+
+```bash
+npm ci
+npm ci --prefix website
+npm test
+```
 
 The Astro marketing site and Starlight documentation live in `website/`. Run
 `npm install --prefix website` once, then use `npm run website:dev` or
