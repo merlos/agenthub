@@ -6,7 +6,7 @@ hero:
   tagline: A local OpenAI-compatible gateway that gives every desktop AI tool an isolated, authenticated endpoint.
   actions:
     - text: Install Agenthub
-      link: /agenthub/docs/getting-started/installation/
+      link: /agenthub/download/
       icon: right-arrow
     - text: View on GitHub
       link: https://github.com/merlos/agenthub

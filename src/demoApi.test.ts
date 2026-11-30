@@ -1,8 +1,48 @@
-import { describe, expect, it } from "vitest";
-import { demoApi } from "./demoApi";
+import { describe, expect, it, vi } from "vitest";
+import { createDemoApi, demoApi } from "./demoApi";
 import type { Provider } from "./types";
 
 describe("demo api", () => {
+  it("uses the previous billing month before the start day and clamps short months", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-02-10T12:00:00Z"));
+      const api = createDemoApi();
+      expect(await api.providerStats("demo-anthropic")).toMatchObject({ periodStart: "2026-01-15", periodEnd: "2026-02-14" });
+      await api.setProviderBillingStartDay("demo-openai", 31);
+      vi.setSystemTime(new Date("2026-02-28T12:00:00Z"));
+      expect(await api.providerStats("demo-openai")).toMatchObject({ periodStart: "2026-02-28", periodEnd: "2026-03-30" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("starts onboarding empty without altering the populated demo", async () => {
+    const onboarding = createDemoApi(true);
+    expect(await onboarding.providers()).toEqual([]);
+    expect(await onboarding.applications()).toEqual([]);
+    expect(await onboarding.providerUsage()).toEqual([]);
+    expect(await onboarding.stats()).toEqual({
+      requests: 0, successRate: 0, tokensIn: 0, tokensOut: 0, averageDurationMs: 0, p95DurationMs: 0, providerTokens: [], daily: [], recent: [],
+    });
+    const input = { id: "", name: "Onboarding OpenAI", kind: "openai" as const, baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: false };
+    const first = await onboarding.saveProvider({ ...input, apiKey: "not-a-real-key" });
+    expect(first).toMatchObject({ id: "demo-provider-1", isDefault: true, hasSecret: true });
+    expect(first).not.toHaveProperty("apiKey");
+    expect(await onboarding.providerUsage()).toMatchObject([{ totalTokens: 0, monthTokens: 0 }]);
+    expect(await onboarding.providerStats(first.id)).toMatchObject({
+      providerName: "Onboarding OpenAI", current: { requests: 0, totalTokens: 0 }, historical: { requests: 0, totalTokens: 0 }, daily: [], monthly: [],
+    });
+    const stats = await onboarding.providerStats(first.id);
+    stats.current.totalTokens = 999;
+    expect((await onboarding.providerStats(first.id)).current.totalTokens).toBe(0);
+    const second = await onboarding.saveProvider({ ...input, name: "Second provider" });
+    expect(second.isDefault).toBe(false);
+    expect((await onboarding.providers()).filter(provider => provider.isDefault)).toHaveLength(1);
+    const app = await onboarding.saveApplication({ name: "OpenCode" });
+    expect(app).toMatchObject({ port: 43100, apiKey: "ah_demo_not_a_real_key", providerId: null });
+    expect(await createDemoApi(true).providers()).toEqual([]);
+    expect(await createDemoApi().providers()).toHaveLength(3);
+  });
   it("provides complete, isolated marketing data", async () => {
     const providers = await demoApi.providers();
     expect(providers.map(provider => provider.name)).toEqual(["OpenAI", "Anthropic", "Ollama"]);

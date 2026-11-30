@@ -1,0 +1,17 @@
+---
+interface Props {
+  name: string;
+  title: string;
+}
+const { name, title } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+
+<figure class="doc-media">
+  <video controls playsinline preload="none" width="1220" height="790" poster={`${base}/videos/${name}.png`} aria-label={title}>
+    <source src={`${base}/videos/${name}.mp4`} type="video/mp4" />
+    <source src={`${base}/videos/${name}.webm`} type="video/webm" />
+    <p>Your browser cannot play this video. <a href={`${base}/videos/${name}.mp4`}>Download the walkthrough</a> or follow the written steps on this page.</p>
+  </video>
+  <figcaption>{title}. Silent browser demo with on-screen instructions, simulated credentials, and model discovery. No real proxy connection. Follow the written instructions on this page using your own values.</figcaption>
+</figure>

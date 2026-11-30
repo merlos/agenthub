@@ -1,0 +1,31 @@
+---
+title: Client configuration
+description: Point an OpenAI-compatible client at Agenthub.
+---
+
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+import DocVideo from "../../../../components/DocVideo.astro";
+
+<DocVideo name="client-configuration" title="Configure an OpenAI-compatible client" />
+
+1. Find your client on Agenthub's **Applications** page.
+2. Use the copy button beside **Base URL** to obtain its endpoint.
+3. Use the copy button beside **API key** to obtain its generated application key, not your upstream provider key.
+4. Paste these values into your client's OpenAI-compatible configuration. For clients that read OpenAI environment variables:
+
+```bash
+export OPENAI_BASE_URL="http://localhost:43100/v1"
+export OPENAI_API_KEY="ah_..."
+```
+
+Replace both example values with those copied from your own application card. The walkthrough's shell configuration is illustrative; it does not execute a command or contact a provider.
+
+<DocScreenshot name="applications" alt="Applications page showing the Base URL and API key copy buttons on each client card" caption="Copy both configuration values from the same application card." />
+
+Every application has a different port and key. Do not reuse a connection for unrelated tools if you want independent revocation and usage identity.
+
+## Model selection
+
+The model sent by the client must comply with that application’s [model-access policy](../../concepts/model-access/). A request without a JSON `model` uses the effective provider’s default only when that model is allowed.
+
+Use `GET /v1/models` against the application endpoint to inspect the models visible to that client.

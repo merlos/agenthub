@@ -3,6 +3,8 @@ title: Privacy and storage
 description: What Agenthub stores and where it is kept.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+
 | Location | Contents |
 | --- | --- |
 | OS keyring | Provider API credentials |
@@ -11,6 +13,8 @@ description: What Agenthub stores and where it is kept.
 | `conversations/*.jsonl` | Optional request and response bodies |
 
 Request and response bodies are never written to SQLite. Conversation logging must be explicitly enabled and writes rotating JSONL files that can contain sensitive information.
+
+<DocScreenshot name="settings" alt="Settings page indicating that conversation logging is disabled by default and explaining its privacy risks" caption="Review the conversation-logging notice and metadata retention on Settings." />
 
 Streaming bodies are captured only when conversation logging is enabled. Non-UTF-8 bodies, such as generated audio, are represented as base64 records.
 

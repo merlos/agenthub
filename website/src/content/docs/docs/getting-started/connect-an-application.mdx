@@ -3,6 +3,11 @@ title: Connect an application
 description: Create an isolated endpoint for a desktop AI tool.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+import DocVideo from "../../../../components/DocVideo.astro";
+
+<DocVideo name="connect-an-application" title="Connect an application" />
+
 1. Open **Applications** and select **Add application**.
 2. Give the connection a recognizable name, such as `OpenCode` or `Cursor`.
 3. Use the default provider or pin the application to a specific provider.
@@ -15,6 +20,10 @@ Agenthub allocates a loopback port and creates a cryptographically random 320-bi
 Base URL: http://localhost:43100/v1
 API key:  ah_...
 ```
+
+Your allocated port may differ from this example. Always use the values on your own application card.
+
+<DocScreenshot name="applications" alt="Application cards for OpenCode, Cursor, and Continue, showing separate base URLs, masked keys, and provider selections" caption="Each application card has its own endpoint and key-copy controls." />
 
 You can stop an endpoint without deleting it. Regenerating its key immediately invalidates the previous client configuration.
 

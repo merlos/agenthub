@@ -12,8 +12,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "html"],
-      include: ["src/**/*.{ts,tsx}", "scripts/render-aur.mjs", "scripts/release-utils.mjs", "scripts/package.mjs", "scripts/check-release.mjs", "scripts/prepare-release.mjs"],
-      exclude: ["src/main.tsx", "src/types.ts", "src/test/**", "src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.{ts,tsx}", "website/src/lib/**/*.ts", "scripts/render-aur.mjs", "scripts/release-utils.mjs", "scripts/package.mjs", "scripts/check-release.mjs", "scripts/prepare-release.mjs", "scripts/create-guide-videos.mjs"],
+      exclude: ["src/main.tsx", "src/types.ts", "src/test/**", "**/*.test.{ts,tsx}"],
       thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 },
     },
   },

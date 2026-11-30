@@ -51,6 +51,32 @@ The command starts the demo server automatically, writes the individual PNGs
 to `docs/assets/`, and creates `docs/assets/agenthub-demo.gif`. ImageMagick's
 `magick` command must be available to build the GIF.
 
+Generate the three getting-started video walkthroughs with the same browser demo:
+
+```bash
+npm run screenshots:install # first run only
+npm run videos
+```
+
+FFmpeg (with the `libx264` encoder) must be on PATH for MP4 conversion.
+Playwright records silent WebM videos with on-screen instructions and poster
+PNGs; FFmpeg also produces MP4s for broad browser support. All outputs go to
+`website/public/videos/` and are embedded in the getting-started documentation.
+The client-configuration clip shows an illustrative shell snippet, not a real
+terminal session or successful proxy request.
+
+The first-provider clip opens `/providers?demoScenario=onboarding`, which starts
+with no providers, applications, or traffic. The first saved provider becomes
+default automatically. This scenario is recognized only by the browser-demo
+API; normal demo routes keep the populated marketing fixtures, and the desktop
+application ignores the flag. Each recording uses a fresh browser context.
+The application clip uses the populated demo and creates an additional client;
+its allocated port differs from the existing OpenCode example.
+
+Existing screenshots under `website/public/screenshots/` are reused in the
+guides with descriptive captions. `npm run screenshots:all` refreshes those
+website copies as well as the README assets.
+
 <details>
 <summary>View full-quality screenshots</summary>
 

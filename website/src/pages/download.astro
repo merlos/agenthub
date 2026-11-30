@@ -1,0 +1,112 @@
+---
+import "../styles/marketing.css";
+import "../styles/download.css";
+import { releasesUrl } from "../lib/downloads";
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const asset = (path: string) => `${base}/${path.replace(/^\//, "")}`;
+const installation = asset("docs/getting-started/installation/");
+const platforms = [
+  {
+    id: "windows", title: "Windows", description: "MSI installers for Windows.",
+    note: "The installer may download WebView2 if needed.",
+    packages: [
+      { id: "windows-x64", label: "Download for Windows · x64", detail: "Intel / AMD · .msi" },
+      { id: "windows-arm64", label: "Download for Windows · ARM64", detail: "ARM processors · .msi" },
+    ],
+  },
+  {
+    id: "macos", title: "macOS", description: "Choose the processor in your Mac.",
+    note: "Open the DMG, then drag Agenthub into Applications.",
+    packages: [
+      { id: "macos-arm64", label: "Download for Apple Silicon", detail: "Apple M-series · .dmg" },
+      { id: "macos-x64", label: "Download for Intel Mac", detail: "Intel · .dmg" },
+    ],
+  },
+  {
+    id: "linux", title: "Linux", description: "Debian / Ubuntu installers and an Arch source package.",
+    note: "DEB packages are built on Ubuntu 22.04. The Arch source package must be built locally with makepkg; it is not a prebuilt installer or an AUR package.",
+    packages: [
+      { id: "debian-x64", label: "Download for Debian / Ubuntu · x64", detail: "Intel / AMD · .deb" },
+      { id: "debian-arm64", label: "Download for Debian / Ubuntu · ARM64", detail: "ARM processors · .deb" },
+      { id: "arch", label: "Download Arch source package", detail: "Build locally · .src.tar.gz" },
+    ],
+  },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="description" content="Download the latest Agenthub release for Windows, macOS, or Linux. Choose your installer and see the version and release date." />
+    <link rel="icon" href={asset("favicon.svg")} />
+    <title>Download Agenthub — Windows, macOS &amp; Linux</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container nav">
+        <a class="logo" href={asset("")} aria-label="Agenthub home">
+          <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 7 4v8l-7 4-7-4V7l7-4Z"/><path d="m5 7 7 4 7-4M12 11v8"/></svg></span>
+          agenthub
+        </a>
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href={asset("")}>Home</a><a href={asset("docs/")}>Documentation</a>
+          <a class="button" href="https://github.com/merlos/agenthub">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main class="container download-page">
+      <div class="download-heading">
+        <span class="eyebrow">Your local AI gateway</span>
+        <h1>Download Agenthub</h1>
+        <p>Get the latest release for your computer, or choose another operating system below.</p>
+      </div>
+      <div id="downloads" aria-busy="true">
+        <section class="release-summary" aria-label="Latest release">
+          <p data-release-status role="status">Loading the latest stable release…</p>
+          <div data-release-details hidden>
+            <div class="release-meta"><strong data-version></strong><span>Released <time data-release-date></time> (UTC)</span></div>
+            <a data-release-notes href={`${releasesUrl}/latest`}>Release notes →</a>
+          </div>
+          <a href={releasesUrl}>All releases &amp; older versions →</a>
+        </section>
+        <div class="download-cards">
+          {platforms.map((platform) => (
+            <section class="download-card" data-platform={platform.id} aria-labelledby={`heading-${platform.id}`}>
+              <span class="eyebrow recommendation" data-recommendation hidden>For your operating system</span>
+              <h2 id={`heading-${platform.id}`}>{platform.title}</h2>
+              <p>{platform.description}</p>
+              <div class="package-list">
+                {platform.packages.map((pkg) => (
+                  <div class="download-package" data-package={pkg.id}>
+                    <h3>{pkg.detail}</h3>
+                    <a class="button primary" data-download hidden>{pkg.label} ↓</a>
+                    <p data-package-status>Loading download…</p>
+                    <a class="checksum" data-checksum hidden aria-label={`SHA-256 checksum for ${pkg.label.replace("Download ", "")}`}>SHA-256 checksum</a>
+                  </div>
+                ))}
+              </div>
+              <p class="package-note">{platform.note}</p>
+              <a class="installation-link" href={installation}>Installation instructions →</a>
+            </section>
+          ))}
+        </div>
+      </div>
+      <noscript><p class="download-help">Enable JavaScript to detect your operating system and load the latest version, or <a href={`${releasesUrl}/latest`}>download the latest release on GitHub</a>.</p></noscript>
+      <aside class="download-help">
+        <h2>Need a hand installing?</h2>
+        <p>Choose the architecture that matches your computer. Linux detection cannot identify your distribution; choose a package compatible with your system.</p>
+        <p>Signing and notarization are optional, so security warnings may appear. See each release’s <code>SIGNING.txt</code> and the <a href={installation}>installation and checksum verification instructions</a>.</p>
+        <p>Prefer to build it yourself? Follow the <a href={`${installation}#build-and-run`}>source-build instructions</a>.</p>
+      </aside>
+    </main>
+    <footer class="footer"><div class="container footer-row"><span>Agenthub · Local AI infrastructure</span><nav aria-label="Footer"><a href={asset("docs/")}>Documentation</a><a href={releasesUrl}>GitHub Releases</a></nav></div></footer>
+    <script>
+      import { initializeDownloads } from "../lib/downloads";
+      const root = document.getElementById("downloads")!;
+      void initializeDownloads(root, navigator.userAgent, window.fetch.bind(window));
+    </script>
+  </body>
+</html>

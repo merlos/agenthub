@@ -1,7 +1,15 @@
 ---
 title: Installation
-description: Build and run Agenthub from source.
+description: Download the latest Agenthub release or build and run it from source.
 ---
+
+[**Download Agenthub →**](/agenthub/download/)
+
+The download page loads the latest stable release directly from GitHub and shows
+its version and release date (UTC). Your detected desktop operating system appears
+first; all other platforms and architecture options remain available. Choose your
+CPU architecture explicitly, and on Linux choose a package for your distribution.
+Browser detection cannot reliably identify your Linux distribution.
 
 Publishing a manually created GitHub Release automatically builds and attaches
 installers for Windows, macOS, and Debian/Ubuntu, plus an Arch source package.
@@ -10,6 +18,13 @@ The workflow does not create releases or change their notes or status. Check
 downloads; source builds remain available when no release has been published.
 
 ## Release downloads
+
+Use the [download page](/agenthub/download/) for direct installer downloads and
+matching SHA-256 checksum files when available. Newly published releases may not
+have installers attached until packaging finishes; unavailable packages are
+marked explicitly. If release lookup fails, or JavaScript is disabled, follow
+the GitHub Releases link. [Older versions](https://github.com/merlos/agenthub/releases)
+are available on GitHub.
 
 Choose the installer matching your operating system and CPU:
 

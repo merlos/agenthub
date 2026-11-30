@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Application, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings } from "./types";
-import { demoApi } from "./demoApi";
+import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
   providers(): Promise<Provider[]>;
@@ -36,5 +36,8 @@ export const tauriApi: AgenthubApi = {
   settings: () => invoke<Settings>("get_settings"),
 };
 
-export const selectApi = (demo: boolean): AgenthubApi => demo ? demoApi : tauriApi;
-export const api: AgenthubApi = selectApi(import.meta.env.VITE_DEMO_MODE === "true");
+export const selectApi = (demo: boolean, search = ""): AgenthubApi => {
+  if (!demo) return tauriApi;
+  return new URLSearchParams(search).get("demoScenario") === "onboarding" ? createDemoApi(true) : demoApi;
+};
+export const api: AgenthubApi = selectApi(import.meta.env.VITE_DEMO_MODE === "true", window.location.search);

@@ -18,5 +18,8 @@ describe("api", () => {
     expect(invoke).toHaveBeenCalledWith("delete_application", { id: "a" });
     expect(selectApi(false)).toBe(tauriApi);
     expect(selectApi(true)).not.toBe(tauriApi);
+    expect(selectApi(false, "?demoScenario=onboarding")).toBe(tauriApi);
+    expect(selectApi(true, "?demoScenario=unknown")).toBe(selectApi(true));
+    expect(await selectApi(true, "?demoScenario=onboarding").providers()).toEqual([]);
   });
 });
