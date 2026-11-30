@@ -27,6 +27,8 @@ alter the application UI or regular screenshot captures.
 Source development and frontend tests require a supported Node.js release
 (22.12+, 24, or 26+). The combined frontend test suite requires both root and
 website dependencies, including Astro's shared TypeScript configuration.
+Website builds also require both dependency sets: Astro type-checks colocated
+test files that import the root Vitest dependency.
 
 The homepage navigation distinguishes Documentation, Installation, and Download.
 Install Agenthub links open the documentation's installation guide; Download

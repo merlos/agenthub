@@ -30,6 +30,8 @@ npm test
 The Astro marketing site and Starlight documentation live in `website/`. Run
 `npm install --prefix website` once, then use `npm run website:dev` or
 `npm run website:build` from the repository root.
+Website type checking includes its colocated tests, so root dependencies
+(including Vitest) must also be installed before building the website.
 
 ### Marketing demo
 
