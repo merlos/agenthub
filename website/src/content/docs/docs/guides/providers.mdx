@@ -3,11 +3,15 @@ title: Providers
 description: Configure credentials, endpoints, defaults, and models.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+
 Agenthub supports OpenAI, Azure OpenAI, Anthropic, Google Gemini, Amazon Bedrock, OpenRouter, DeepSeek, Ollama, and generic OpenAI-compatible endpoints.
 
 Provider configuration includes a display name, kind, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually.
 
 The first provider becomes the default. Select **Make default** on another provider to change where unpinned applications send requests.
+
+<DocScreenshot name="providers" alt="OpenAI, Anthropic, and Ollama provider entries with default-model, endpoint, usage, and default-provider controls" caption="Manage provider configuration and choose the default provider." />
 
 ## Adaptation
 

@@ -3,7 +3,11 @@ title: Request logs
 description: Filter and inspect operational request metadata.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+
 The request log displays date, application, provider, model, endpoint, modality, status, per-request tokens, accumulated tokens, and duration.
+
+<DocScreenshot name="request-logs" alt="Request logs table with application and model metadata, HTTP status, per-request and accumulated tokens, duration, and filter controls" caption="Inspect operational metadata without displaying prompts or responses." />
 
 It refreshes every five seconds by default. Use **Disable auto-refresh** to pause updates and **Enable auto-refresh** to resume. Polling stops when you leave the page.
 

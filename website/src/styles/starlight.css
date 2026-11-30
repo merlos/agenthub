@@ -28,3 +28,14 @@
 }
 
 .site-title { color: var(--sl-color-white); }
+
+.doc-media { margin-block: 1.5rem; }
+.doc-media img, .doc-media video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--sl-color-gray-4);
+  border-radius: 0.75rem;
+}
+.doc-media video:focus-visible { outline: 3px solid var(--sl-color-accent); outline-offset: 4px; }
+.doc-media figcaption { margin-top: 0.5rem; color: var(--sl-color-gray-2); font-size: 0.875rem; }

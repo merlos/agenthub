@@ -3,7 +3,11 @@ title: Configuration
 description: Advanced server, privacy, and retention settings.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+
 Agenthub creates `~/.config/agenthub/config.toml` on Linux. macOS and Windows use their platform configuration directory. Edit the file and restart Agenthub for changes to take effect.
+
+<DocScreenshot name="settings" alt="Settings page showing the configuration file location, disabled conversation logging, and metadata retention" caption="Settings shows where to edit configuration and the active privacy and retention values. The demo path is not your installed application's path." />
 
 ```toml
 [server]

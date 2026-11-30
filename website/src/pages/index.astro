@@ -39,8 +39,10 @@ const tour = [
           agenthub
         </a>
         <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#features">Features</a><a href="#tour">Product</a><a href={docs()}>Documentation</a>
-          <a class="button" href="https://github.com/merlos/agenthub">GitHub</a>
+          <a href="#features">Features</a><a href="#tour">Product</a><a class="nav-essential" href={docs()}>Documentation</a>
+          <a class="nav-essential" href={docs("getting-started/installation/")}>Installation</a>
+          <a class="button primary" href={asset("download/")}>Download</a>
+          <a class="button nav-secondary" href="https://github.com/merlos/agenthub">GitHub</a>
         </nav>
       </div>
     </header>
@@ -65,7 +67,7 @@ const tour = [
         <div class="container security-grid"><div><span class="eyebrow">Local and secure</span><h2>Credentials stay where they belong</h2><p>Agenthub binds application endpoints to loopback, generates an independent 320-bit key for each connection, and stores provider secrets in the operating system keyring—not its database, logs, or frontend state.</p><a class="button" href={docs("concepts/security/")}>Explore the security model →</a></div><div class="security-list"><div class="security-item"><b>Write-only provider secrets</b><span>Keys are never returned to the frontend after storage.</span></div><div class="security-item"><b>Metadata without conversations</b><span>Operational statistics remain useful without retaining prompts and responses.</span></div><div class="security-item"><b>Opt-in conversation logging</b><span>Rotating JSONL logs only exist when explicitly enabled in configuration.</span></div></div></div>
       </section>
       <section class="section providers"><div class="container"><div class="section-heading"><small>Provider flexibility</small><h2>Use the models that fit the work</h2><p>Choose native presets or connect any OpenAI-compatible endpoint, including services running entirely on your machine.</p></div><div class="provider-list"><span>OpenAI</span><span>Anthropic</span><span>Google Gemini</span><span>Azure OpenAI</span><span>Amazon Bedrock</span><span>OpenRouter</span><span>DeepSeek</span><span>Ollama</span><span>Compatible APIs</span></div></div></section>
-      <section class="cta"><div class="container"><div class="cta-box"><h2>Put one gateway between every tool and model</h2><p>Build and run Agenthub locally, then connect your first provider and application.</p><a class="button" href={docs("getting-started/installation/")}>Get started →</a></div></div></section>
+      <section class="cta"><div class="container"><div class="cta-box"><h2>Put one gateway between every tool and model</h2><p>Download Agenthub, then connect your first provider and application.</p><a class="button" href={docs("getting-started/installation/")}>Install Agenthub →</a></div></div></section>
     </main>
     <footer class="footer"><div class="container footer-row"><span>Agenthub · Local AI infrastructure</span><nav aria-label="Footer"><a href={docs()}>Documentation</a><a href="https://github.com/merlos/agenthub">GitHub</a></nav></div></footer>
   </body>

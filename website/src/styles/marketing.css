@@ -2,3 +2,17 @@
 .button {
   color: var(--ink);
 }
+
+.nav-links a.button.primary { color: white; }
+@media (max-width: 800px) {
+  .site-header .nav {
+    height: auto;
+    min-height: 72px;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-block: 14px;
+  }
+  .nav-links { flex-wrap: wrap; gap: 12px; }
+  .nav-links a.nav-essential { display: inline-flex; }
+  .nav-links a.nav-secondary { display: none; }
+}

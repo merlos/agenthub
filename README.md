@@ -9,7 +9,7 @@ OpenAI-compatible endpoints while keeping provider credentials in one place.
 
 ## Development
 
-Requirements: Node.js 20+, Rust stable, and the [Tauri 2 system
+Requirements: a supported Node.js release (22.12+, 24, or 26+), Rust stable, and the [Tauri 2 system
 dependencies](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
@@ -17,12 +17,21 @@ npm install
 npm run tauri dev
 ```
 
-For frontend-only development, run `npm run dev`. Build with `npm run build`
-and run tests with `npm test`.
+For frontend-only development, run `npm run dev`. Build with `npm run build`.
+The combined frontend test suite includes website download logic and needs
+both dependency sets, because the website TypeScript config extends Astro:
+
+```bash
+npm ci
+npm ci --prefix website
+npm test
+```
 
 The Astro marketing site and Starlight documentation live in `website/`. Run
 `npm install --prefix website` once, then use `npm run website:dev` or
 `npm run website:build` from the repository root.
+Website type checking includes its colocated tests, so root dependencies
+(including Vitest) must also be installed before building the website.
 
 ### Marketing demo
 
@@ -50,6 +59,35 @@ npm run screenshots:all
 The command starts the demo server automatically, writes the individual PNGs
 to `docs/assets/`, and creates `docs/assets/agenthub-demo.gif`. ImageMagick's
 `magick` command must be available to build the GIF.
+
+Generate the three getting-started video walkthroughs with the same browser demo:
+
+```bash
+npm run screenshots:install # first run only
+npm run videos
+```
+
+FFmpeg (with the `libx264` encoder) must be on PATH for MP4 conversion.
+Playwright records silent WebM videos with on-screen instructions and poster
+PNGs; FFmpeg also produces MP4s for broad browser support. All outputs go to
+`website/public/videos/` and are embedded in the getting-started documentation.
+Recordings include a smoothly moving cursor, a contrasting target highlight,
+a pause before each action, and a click pulse. These overlays are injected only
+by the video tests; the application and regular screenshots remain unchanged.
+The client-configuration clip shows an illustrative shell snippet, not a real
+terminal session or successful proxy request.
+
+The first-provider clip opens `/providers?demoScenario=onboarding`, which starts
+with no providers, applications, or traffic. The first saved provider becomes
+default automatically. This scenario is recognized only by the browser-demo
+API; normal demo routes keep the populated marketing fixtures, and the desktop
+application ignores the flag. Each recording uses a fresh browser context.
+The application clip uses the populated demo and creates an additional client;
+its allocated port differs from the existing OpenCode example.
+
+Existing screenshots under `website/public/screenshots/` are reused in the
+guides with descriptive captions. `npm run screenshots:all` refreshes those
+website copies as well as the README assets.
 
 <details>
 <summary>View full-quality screenshots</summary>

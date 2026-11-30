@@ -1,0 +1,39 @@
+[hidden] { display: none !important; }
+.download-page { padding-top: 64px; padding-bottom: 72px; }
+.download-heading { text-align: center; max-width: 720px; margin: 0 auto 32px; }
+.download-heading h1 { font-size: clamp(36px, 6vw, 60px); letter-spacing: -.045em; margin: 20px 0 16px; }
+.download-heading p, .download-card p, .download-help p { color: var(--muted); line-height: 1.65; }
+.release-summary { text-align: center; margin-bottom: 32px; padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: white; }
+.release-summary > p { margin-top: 0; color: var(--muted); }
+.release-summary a { display: inline-block; margin: 12px 10px 0; color: var(--green); }
+.release-meta { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: center; }
+.release-meta strong { font-size: 30px; letter-spacing: -.025em; }
+.release-meta span { color: var(--muted); }
+.download-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.download-cards:has(.recommended) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.download-card { background: white; border: 1px solid var(--line); border-radius: 16px; padding: 26px; }
+.download-card.recommended { grid-column: 1 / -1; border: 2px solid var(--green); background: linear-gradient(135deg, #e0f6ed, white 70%); box-shadow: 0 10px 30px #15946a15; }
+.download-card.recommended .package-list { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.download-card h2 { margin: 12px 0; font-size: 28px; letter-spacing: -.025em; }
+.download-card h3 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+.package-list { display: grid; gap: 22px; margin: 24px 0; }
+.download-package .button { width: 100%; text-align: center; }
+.download-package p { font-size: 14px; margin: 0; }
+.checksum { display: inline-block; font-size: 12px; margin-top: 12px; color: var(--green); }
+.package-note { font-size: 13px; }
+.installation-link { font-size: 14px; color: var(--green); }
+.download-help { padding: 28px; margin-top: 32px; border-radius: 14px; background: #eaf0ed; }
+.download-help h2 { margin-top: 0; font-size: 22px; }
+.download-help p:last-child { margin-bottom: 0; }
+.download-help a { color: #117d59; }
+.download-page a:focus-visible, .site-header a:focus-visible, .footer a:focus-visible { outline: 3px solid var(--green); outline-offset: 4px; }
+@media (max-width: 900px) {
+  .download-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .download-card.recommended .package-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .download-page { padding-top: 36px; }
+  .download-cards, .download-cards:has(.recommended), .download-card.recommended .package-list { grid-template-columns: 1fr; }
+  .download-card { padding: 22px; }
+  .nav-links { gap: 12px; }
+}

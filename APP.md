@@ -9,7 +9,41 @@ For marketing capture, the development-only browser demo supplies fake,
 in-memory data without accessing Tauri, persistent storage, secrets, providers,
 or local proxy listeners. See the development section in `README.md`.
 
+Getting-started documentation includes automatically recorded, silent browser
+walkthroughs for provider setup, application creation, and client configuration,
+alongside the existing demo screenshots. The first-provider capture uses the
+demo-only `?demoScenario=onboarding` flag to start with empty providers,
+applications, and traffic; saving its first provider makes it default. Normal
+demo routes retain populated fixtures. Recordings use fake credentials and
+simulated model discovery; the client configuration is illustrative and does
+not demonstrate a running proxy or real provider request. Videos have playback
+controls, poster images, and written instructions, without autoplay.
+Recording-only cursor movement, target highlights, pre-action pauses, and click
+pulses identify buttons and fields before interaction. These effects do not
+alter the application UI or regular screenshot captures.
+
 ## Packaging
+
+Source development and frontend tests require a supported Node.js release
+(22.12+, 24, or 26+). The combined frontend test suite requires both root and
+website dependencies, including Astro's shared TypeScript configuration.
+Website builds also require both dependency sets: Astro type-checks colocated
+test files that import the root Vitest dependency.
+
+The homepage navigation distinguishes Documentation, Installation, and Download.
+Install Agenthub links open the documentation's installation guide; Download
+opens the dedicated package download page. The documentation homepage presents
+three ordered visual setup cards (first provider, connect an application, and
+client configuration), followed by Concepts and Reference links.
+
+The download page fetches
+the latest published, non-prerelease GitHub Release at page load, displays its
+version and publication date (UTC), and links directly to attached packages and
+available SHA-256 checksums. Detected Windows, macOS, or Linux downloads appear
+first; all platforms and CPU architecture choices remain available. Linux
+distribution and CPU architecture are not inferred. Missing packages are
+marked unavailable; failed release lookups and browsers without JavaScript have
+a GitHub Releases fallback. Older releases are linked on GitHub.
 
 Publishing a manually created GitHub Release for a matching `vX.Y.Z` tag
 triggers GitHub Actions to build Windows MSI,

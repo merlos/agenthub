@@ -3,7 +3,11 @@ title: Statistics
 description: Interpret dashboard and provider usage metrics.
 ---
 
+import DocScreenshot from "../../../../components/DocScreenshot.astro";
+
 The overview shows request count, success rate, input and output tokens, average latency, P95 latency, 30-day traffic, and recent requests.
+
+<DocScreenshot name="overview" alt="Overview dashboard showing request count, success rate, token counts, latency metrics, daily traffic, and recent requests" caption="The overview summarizes traffic across all applications." />
 
 Each provider has a dedicated statistics page containing:
 
@@ -13,6 +17,8 @@ Each provider has a dedicated statistics page containing:
 - Average output tokens per second
 - Daily consumption for 7–30 visible days
 - Monthly consumption for the latest 12 calendar months
+
+<DocScreenshot name="openai-statistics" alt="OpenAI statistics page with billing-period and historical summaries and daily and monthly token consumption charts" caption="Provider statistics break down consumption by billing period and retained history." />
 
 Billing start day is saved per provider from 1–31. Shorter months use their last day, and all boundaries use UTC.
 

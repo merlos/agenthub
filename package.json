@@ -4,6 +4,9 @@
   "version": "0.2.0",
   "license": "GPL-3.0-or-later",
   "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "demo": "vite --mode demo",
@@ -11,6 +14,7 @@
     "screenshots:install": "playwright install chromium",
     "screenshots:gif": "node scripts/create-demo-gif.mjs",
     "screenshots:all": "npm run screenshots && npm run screenshots:gif",
+    "videos": "playwright test --config playwright.videos.config.ts && node scripts/create-guide-videos.mjs",
     "website:dev": "npm --prefix website run dev",
     "website:build": "npm --prefix website run build",
     "build": "tsc && vite build",
