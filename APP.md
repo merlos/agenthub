@@ -24,7 +24,13 @@ alter the application UI or regular screenshot captures.
 
 ## Packaging
 
-The website's Install Agenthub links open a dedicated download page. It fetches
+The homepage navigation distinguishes Documentation, Installation, and Download.
+Install Agenthub links open the documentation's installation guide; Download
+opens the dedicated package download page. The documentation homepage presents
+three ordered visual setup cards (first provider, connect an application, and
+client configuration), followed by Concepts and Reference links.
+
+The download page fetches
 the latest published, non-prerelease GitHub Release at page load, displays its
 version and publication date (UTC), and links directly to attached packages and
 available SHA-256 checksums. Detected Windows, macOS, or Linux downloads appear

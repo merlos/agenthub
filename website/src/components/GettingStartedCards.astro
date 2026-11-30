@@ -1,0 +1,70 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const steps = [
+  {
+    number: "01",
+    title: "First provider",
+    description: "Add a cloud or local provider, load models, and choose a default.",
+    path: "first-provider",
+    image: "videos/first-provider.png",
+    alt: "An OpenAI provider saved as the default in the browser demo",
+  },
+  {
+    number: "02",
+    title: "Connect an application",
+    description: "Create an isolated endpoint and choose which models your tool can use.",
+    path: "connect-an-application",
+    image: "videos/connect-an-application.png",
+    alt: "Application cards with separate local endpoints in the browser demo",
+  },
+  {
+    number: "03",
+    title: "Client configuration",
+    description: "Copy your application's URL and key into your OpenAI-compatible client.",
+    path: "client-configuration",
+    image: "videos/client-configuration.png",
+    alt: "Illustrative OpenAI environment-variable configuration using fake demo credentials",
+  },
+];
+---
+
+<nav class="setup-grid" aria-label="Getting started guides">
+  {steps.map(step => (
+    <a class="setup-card" href={`${base}/docs/getting-started/${step.path}/`}>
+      <img src={`${base}/${step.image}`} alt={step.alt} width="1220" height="790" loading="lazy" />
+      <div class="setup-copy">
+        <span class="step-number">Step {step.number}</span>
+        <h3>{step.title}</h3>
+        <p>{step.description}</p>
+        <span class="setup-link">Open guide &amp; walkthrough <span aria-hidden="true">→</span></span>
+      </div>
+    </a>
+  ))}
+</nav>
+<p class="demo-note">Walkthrough previews use simulated browser-demo data.</p>
+
+<style>
+  .setup-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+  .setup-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    margin: 0;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.75rem;
+    background: var(--sl-color-black);
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+  .setup-card:hover { border-color: var(--sl-color-accent); }
+  .setup-card:focus-visible { outline: 3px solid var(--sl-color-accent); outline-offset: 4px; }
+  .setup-card img { display: block; width: 100%; height: auto; margin: 0; border-bottom: 1px solid var(--sl-color-gray-4); }
+  .setup-copy { display: flex; flex: 1; flex-direction: column; gap: 0.75rem; padding: 1.25rem; margin: 0; }
+  .setup-copy > * { margin: 0; }
+  .step-number { color: var(--sl-color-accent); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+  .setup-copy h3 { font-size: 1.125rem; line-height: 1.4; }
+  .setup-copy p { color: var(--sl-color-gray-2); font-size: 0.9375rem; line-height: 1.6; }
+  .setup-link { margin-top: auto; padding-top: 0.5rem; color: var(--sl-color-accent); font-size: 0.875rem; font-weight: 600; }
+  .demo-note { margin-top: 0.75rem; font-size: 0.875rem; color: var(--sl-color-gray-2); }
+  @media (max-width: 50rem) { .setup-grid { grid-template-columns: 1fr; } }
+</style>

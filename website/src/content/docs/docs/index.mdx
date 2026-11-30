@@ -1,0 +1,54 @@
+---
+title: Agenthub documentation
+description: Learn how to install, configure, secure, and use Agenthub.
+template: splash
+hero:
+  tagline: A local OpenAI-compatible gateway that gives every desktop AI tool an isolated, authenticated endpoint.
+  actions:
+    - text: Install Agenthub
+      link: /agenthub/docs/getting-started/installation/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/merlos/agenthub
+      variant: minimal
+      icon: external
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import GettingStartedCards from "../../../components/GettingStartedCards.astro";
+
+## Set up your gateway
+
+After installing Agenthub, follow these three guides in order. Each includes a short video walkthrough and written instructions.
+
+<GettingStartedCards />
+
+## Concepts
+
+Understand how requests flow, how providers are selected, and how access stays isolated.
+
+<CardGrid>
+  <LinkCard title="Architecture" description="Follow a request from your application through the local gateway to its provider." href="./concepts/architecture/" />
+  <LinkCard title="Security" description="Understand loopback listeners, application keys, and write-only provider secrets." href="./concepts/security/" />
+  <LinkCard title="Provider selection" description="Choose a default provider or pin an application to a specific provider." href="./concepts/provider-selection/" />
+  <LinkCard title="Model access" description="Allow the default model, selected models, or the provider's discovered catalog." href="./concepts/model-access/" />
+</CardGrid>
+
+## Reference
+
+Look up supported endpoints, configuration settings, storage behavior, and current limitations.
+
+<CardGrid>
+  <LinkCard title="API endpoints" description="Find the OpenAI-compatible routes and supported request types." href="./reference/endpoints/" />
+  <LinkCard title="Configuration" description="Review server, privacy, and retention settings in config.toml." href="./reference/configuration/" />
+  <LinkCard title="Privacy and storage" description="See what is stored in SQLite, the keyring, and optional conversation logs." href="./reference/privacy-and-storage/" />
+  <LinkCard title="Limitations" description="Check provider adaptation, streaming support, and other current boundaries." href="./reference/limitations/" />
+</CardGrid>
+
+## How requests flow
+
+1. A desktop application sends an OpenAI-compatible request to its assigned local port.
+2. Agenthub authenticates the application using its generated bearer key.
+3. The application’s explicit provider, or the current default provider, is selected.
+4. Agenthub validates model access and forwards or translates the request.
+5. Operational metadata is recorded. Request and response bodies are logged only when conversation logging is explicitly enabled.
