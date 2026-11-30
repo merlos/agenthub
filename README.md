@@ -62,6 +62,9 @@ FFmpeg (with the `libx264` encoder) must be on PATH for MP4 conversion.
 Playwright records silent WebM videos with on-screen instructions and poster
 PNGs; FFmpeg also produces MP4s for broad browser support. All outputs go to
 `website/public/videos/` and are embedded in the getting-started documentation.
+Recordings include a smoothly moving cursor, a contrasting target highlight,
+a pause before each action, and a click pulse. These overlays are injected only
+by the video tests; the application and regular screenshots remain unchanged.
 The client-configuration clip shows an illustrative shell snippet, not a real
 terminal session or successful proxy request.
 

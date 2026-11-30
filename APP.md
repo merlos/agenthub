@@ -18,6 +18,9 @@ demo routes retain populated fixtures. Recordings use fake credentials and
 simulated model discovery; the client configuration is illustrative and does
 not demonstrate a running proxy or real provider request. Videos have playback
 controls, poster images, and written instructions, without autoplay.
+Recording-only cursor movement, target highlights, pre-action pauses, and click
+pulses identify buttons and fields before interaction. These effects do not
+alter the application UI or regular screenshot captures.
 
 ## Packaging
 
