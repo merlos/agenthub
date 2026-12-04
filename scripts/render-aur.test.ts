@@ -38,6 +38,25 @@ describe("Arch source packaging", () => {
 
   const run = () => import("./render-aur.mjs");
 
+  it("disables makepkg GCC LTO in recipes rendered from the real template", async () => {
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const template = await fs.readFile("packaging/aur/PKGBUILD.template", "utf8");
+    readFile.mockImplementation(async (file: string) => {
+      if (file === "package.json") return '{"version":"0.1.0"}';
+      if (file === "packaging/aur/PKGBUILD.template") return template;
+      return Buffer.from("source");
+    });
+
+    await run();
+
+    const recipe = writeFile.mock.calls.find(([file]) => file === "artifacts/aur/PKGBUILD")?.[1];
+    expect(recipe).toContain("# GCC LTO native objects are incompatible with Rust's lld linker.");
+    expect(recipe).toMatch(/^options=\('!lto'\)$/m);
+    expect(recipe).toContain("pkgver=0.1.0\n");
+    expect(recipe).toContain(`sha256sums=('${createHash("sha256").update("source").digest("hex")}')`);
+    expect(recipe).not.toMatch(/@VERSION@|@SHA256@/);
+  });
+
   it("renders metadata and builds a self-contained source archive without publishing", async () => {
     await run();
     const checksum = createHash("sha256").update("source").digest("hex");

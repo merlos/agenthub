@@ -62,6 +62,8 @@ Arch packaging builds a self-contained source package locally with `makepkg`.
 It includes the PKGBUILD, `.SRCINFO`, and the application source archive; it
 does not compile a binary or publish to AUR. Building the application from this
 package still requires network access for npm and Cargo dependencies.
+The Arch recipe disables makepkg's GCC LTO locally because its native objects
+are incompatible with Rust's lld linker; Cargo's Rust LTO settings are unchanged.
 
 ## Applications
 

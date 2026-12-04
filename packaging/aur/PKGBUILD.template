@@ -7,6 +7,8 @@ url="https://github.com/merlos/agenthub"
 license=('GPL-3.0-or-later')
 depends=('webkit2gtk-4.1' 'gtk3' 'libsecret' 'dbus')
 makedepends=('cargo' 'nodejs' 'npm' 'rust')
+# GCC LTO native objects are incompatible with Rust's lld linker.
+options=('!lto')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/${pkgname}-${pkgver}-source.tar.gz")
 sha256sums=('@SHA256@')
 
