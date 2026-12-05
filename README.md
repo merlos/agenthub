@@ -7,12 +7,6 @@ OpenAI-compatible endpoints while keeping provider credentials in one place.
 
 ![Agenthub demo showing the overview, applications, providers, statistics, request logs, and settings](docs/assets/agenthub-demo.gif)
 
-## License
-
-Agenthub is licensed under the GNU General Public License, version 3 or later
-(`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full terms.
-The license text is included in desktop packages and source archives.
-
 ## Development
 
 Requirements: a supported Node.js release (22.12+, 24, or 26+), Rust stable, and the [Tauri 2 system
@@ -190,3 +184,8 @@ embeddings, image generation/editing/variations, and audio speech,
 transcription, and translation routes. A route works when the selected provider
 and model support that modality. See [`APP.md`](APP.md) for the detailed support
 and limitation matrix.
+
+## License
+
+Agenthub is distributed under the GNU General Public License, version 3 or later
+(`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full terms. 
