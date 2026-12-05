@@ -24,6 +24,11 @@ alter the application UI or regular screenshot captures.
 
 ## Packaging
 
+Agenthub is licensed under `GPL-3.0-or-later`. The root `LICENSE` contains the
+full license text. Tauri bundles include it as a resource and declare it as
+the installer license; the Arch package installs it under
+`/usr/share/licenses/agenthub/LICENSE`. Committed source archives include it.
+
 Source development and frontend tests require a supported Node.js release
 (22.12+, 24, or 26+). The combined frontend test suite requires both root and
 website dependencies, including Astro's shared TypeScript configuration.
