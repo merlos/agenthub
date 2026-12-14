@@ -20,7 +20,7 @@ prepare() {
 build() {
   cd "${pkgname}-${pkgver}"
   npm run build
-  cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+  cargo build --manifest-path src-tauri/Cargo.toml --release --locked --features custom-protocol
 }
 
 package() {

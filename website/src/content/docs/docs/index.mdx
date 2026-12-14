@@ -1,12 +1,11 @@
 ---
 title: Agenthub documentation
 description: Learn how to install, configure, secure, and use Agenthub.
-template: splash
 hero:
-  tagline: A local OpenAI-compatible gateway that gives every desktop AI tool an isolated, authenticated endpoint.
+  tagline: One secure, local connection between your desktop AI tools and the providers you use.
   actions:
     - text: Install Agenthub
-      link: /agenthub/docs/getting-started/installation/
+      link: /agenthub/download/
       icon: right-arrow
     - text: View on GitHub
       link: https://github.com/merlos/agenthub
@@ -17,9 +16,19 @@ hero:
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import GettingStartedCards from "../../../components/GettingStartedCards.astro";
 
+Agenthub is a desktop application that gives all your AI tools one place to
+connect to AI providers. Instead of copying an OpenAI, Anthropic, or other
+provider key into every tool, you configure it once in Agenthub. Each tool then
+connects through its own private address on your computer.
+
+This makes it easier to change providers, control which models each tool can
+use, revoke one tool without disrupting the others, and understand usage and
+errors in one place. Provider credentials stay in your operating system's
+secure keyring rather than being scattered across application settings.
+
 ## Set up your gateway
 
-After installing Agenthub, follow these three guides in order. Each includes a short video walkthrough and written instructions.
+[Install Agenthub](/agenthub/download/), then follow these three guides in order. Each includes a short video walkthrough and written instructions.
 
 <GettingStartedCards />
 

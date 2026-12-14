@@ -15,7 +15,6 @@ export default defineConfig({
         {
           label: "Getting started",
           items: [
-            { label: "Installation", slug: "docs/getting-started/installation" },
             { label: "First provider", slug: "docs/getting-started/first-provider" },
             { label: "Connect an application", slug: "docs/getting-started/connect-an-application" },
             { label: "Client configuration", slug: "docs/getting-started/client-configuration" }
@@ -45,6 +44,7 @@ export default defineConfig({
             { label: "API endpoints", slug: "docs/reference/endpoints" },
             { label: "Configuration", slug: "docs/reference/configuration" },
             { label: "Privacy and storage", slug: "docs/reference/privacy-and-storage" },
+            { label: "Build from source", slug: "docs/reference/build-from-source" },
             { label: "Limitations", slug: "docs/reference/limitations" }
           ]
         }
