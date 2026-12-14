@@ -5,18 +5,20 @@ import { releasesUrl } from "../lib/downloads";
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const asset = (path: string) => `${base}/${path.replace(/^\//, "")}`;
-const installation = asset("docs/getting-started/installation/");
+const documentation = asset("docs/");
+const firstProvider = asset("docs/getting-started/first-provider/");
+const buildFromSource = asset("docs/reference/build-from-source/");
 const platforms = [
   {
-    id: "windows", title: "Windows", description: "MSI installers for Windows.",
-    note: "The installer may download WebView2 if needed.",
+    id: "windows", title: "Windows", description: "Download and run the MSI for your processor.",
+    note: "The installer may download WebView2 if it is not already installed.",
     packages: [
       { id: "windows-x64", label: "Download for Windows · x64", detail: "Intel / AMD · .msi" },
       { id: "windows-arm64", label: "Download for Windows · ARM64", detail: "ARM processors · .msi" },
     ],
   },
   {
-    id: "macos", title: "macOS", description: "Choose the processor in your Mac.",
+    id: "macos", title: "macOS", description: "Choose the processor in your Mac, open the DMG, and drag Agenthub into Applications.",
     note: "Open the DMG, then drag Agenthub into Applications.",
     packages: [
       { id: "macos-arm64", label: "Download for Apple Silicon", detail: "Apple M-series · .dmg" },
@@ -24,8 +26,8 @@ const platforms = [
     ],
   },
   {
-    id: "linux", title: "Linux", description: "Debian / Ubuntu installers and an Arch source package.",
-    note: "DEB packages are built on Ubuntu 22.04. The Arch source package must be built locally with makepkg; it is not a prebuilt installer or an AUR package.",
+    id: "linux", title: "Linux", description: "Install a DEB on Debian/Ubuntu or use the signed binary repository on Arch Linux.",
+    note: "Browser detection cannot identify your Linux distribution or CPU architecture.",
     packages: [
       { id: "debian-x64", label: "Download for Debian / Ubuntu · x64", detail: "Intel / AMD · .deb" },
       { id: "debian-arm64", label: "Download for Debian / Ubuntu · ARM64", detail: "ARM processors · .deb" },
@@ -40,9 +42,9 @@ const platforms = [
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
-    <meta name="description" content="Download the latest Agenthub release for Windows, macOS, or Linux. Choose your installer and see the version and release date." />
+    <meta name="description" content="Install the latest Agenthub release on Windows, macOS, Debian, Ubuntu, or Arch Linux." />
     <link rel="icon" href={asset("favicon.svg")} />
-    <title>Download Agenthub — Windows, macOS &amp; Linux</title>
+    <title>Install Agenthub — Windows, macOS &amp; Linux</title>
   </head>
   <body>
     <header class="site-header">
@@ -60,8 +62,8 @@ const platforms = [
     <main class="container download-page">
       <div class="download-heading">
         <span class="eyebrow">Your local AI gateway</span>
-        <h1>Download Agenthub</h1>
-        <p>Get the latest release for your computer, or choose another operating system below.</p>
+        <h1>Install Agenthub</h1>
+        <p>Choose the package for your computer, complete the short installation step, then continue with the setup guide.</p>
       </div>
       <div id="downloads" aria-busy="true">
         <section class="release-summary" aria-label="Latest release">
@@ -72,7 +74,7 @@ const platforms = [
           </div>
           <a href={releasesUrl}>All releases &amp; older versions →</a>
         </section>
-        <div class="download-cards">
+        <div class="download-cards" id="platform-list" data-platform-list>
           {platforms.map((platform) => (
             <section class="download-card" data-platform={platform.id} aria-labelledby={`heading-${platform.id}`}>
               <span class="eyebrow recommendation" data-recommendation hidden>For your operating system</span>
@@ -89,20 +91,39 @@ const platforms = [
                 ))}
               </div>
               <p class="package-note">{platform.note}</p>
-              <a class="installation-link" href={installation}>Installation instructions →</a>
+              {platform.id === "windows" && <div class="install-steps"><h3>Install</h3><p>Open the downloaded MSI and follow the installer.</p></div>}
+              {platform.id === "macos" && <div class="install-steps"><h3>Install</h3><p>Open the downloaded DMG, then drag Agenthub into Applications.</p></div>}
+              {platform.id === "linux" && <div class="install-steps">
+                <h3>Debian / Ubuntu</h3>
+                <p>After downloading the DEB, install it with <code>apt</code> so system dependencies are resolved:</p>
+                <pre><code>sudo apt install ./agenthub-&lt;version&gt;-debian-&lt;arch&gt;.deb</code></pre>
+                <h3>Arch Linux (x86_64)</h3>
+                <p>Agenthub is available as a prebuilt package from the signed <a href="https://www.merlos.org/caur-repo/">CAUR repository</a>. Review <a href="https://www.merlos.org/caur-repo/setup.sh">the setup script</a> before running it and verify the full signing fingerprint through a trusted maintainer channel: <code>7B3B5A9276002717DCCD9FE4C49B656B59821BCF</code>.</p>
+                <pre><code>curl -fsSL https://www.merlos.org/caur-repo/setup.sh | bash
+sudo pacman -S agenthub</code></pre>
+                <p>The setup script asks you to confirm the full fingerprint and only supports x86_64. Prefer to compile it yourself? Use the source package above or follow the <a href={buildFromSource}>build instructions</a>.</p>
+              </div>}
             </section>
           ))}
         </div>
+        <button class="other-platforms" type="button" data-other-platforms aria-controls="platform-list" aria-expanded="false" hidden>Install for another operating system</button>
       </div>
       <noscript><p class="download-help">Enable JavaScript to detect your operating system and load the latest version, or <a href={`${releasesUrl}/latest`}>download the latest release on GitHub</a>.</p></noscript>
-      <aside class="download-help">
-        <h2>Need a hand installing?</h2>
+      <aside class="download-help verification-help">
+        <h2>Verify your download</h2>
         <p>Choose the architecture that matches your computer. Linux detection cannot identify your distribution; choose a package compatible with your system.</p>
-        <p>Signing and notarization are optional, so security warnings may appear. See each release’s <code>SIGNING.txt</code> and the <a href={installation}>installation and checksum verification instructions</a>.</p>
-        <p>Prefer to build it yourself? Follow the <a href={`${installation}#build-and-run`}>source-build instructions</a>.</p>
+        <p>Each GitHub package has a matching checksum when available. Download it and run <code>sha256sum --check &lt;filename&gt;.sha256</code>. Signing and notarization are optional, so security warnings may appear; see the release’s <code>SIGNING.txt</code>.</p>
+        <p>Prefer to compile it yourself? Follow the <a href={buildFromSource}>source-build instructions</a>.</p>
       </aside>
+      <section class="next-step" id="next-step" data-next-step tabindex="-1">
+        <span class="eyebrow">After installation</span>
+        <h2>Set up Agenthub</h2>
+        <p>Open Agenthub, then add your first AI provider. The guide walks you through the process with a short video and written steps.</p>
+        <a class="button primary" href={firstProvider}>Continue to your first provider →</a>
+        <a class="documentation-link" href={documentation}>Browse all documentation</a>
+      </section>
     </main>
-    <footer class="footer"><div class="container footer-row"><span>Agenthub · Local AI infrastructure</span><nav aria-label="Footer"><a href={asset("docs/")}>Documentation</a><a href={releasesUrl}>GitHub Releases</a></nav></div></footer>
+    <footer class="footer"><div class="container footer-row"><span>Agenthub · Local AI infrastructure</span><nav aria-label="Footer"><a href={documentation}>Documentation</a><a href={releasesUrl}>GitHub Releases</a></nav></div></footer>
     <script>
       import { initializeDownloads } from "../lib/downloads";
       const root = document.getElementById("downloads")!;

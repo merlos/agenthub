@@ -15,6 +15,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "agenthub"
 path = "src/main.rs"
 
+[features]
+# Production builds serve the bundled frontend instead of the Vite development URL.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

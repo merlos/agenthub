@@ -25,11 +25,12 @@ function fixture() {
   root.innerHTML = `
     <p data-release-status>Loading</p>
     <div data-release-details hidden><b data-version></b><time data-release-date></time><a data-release-notes></a></div>
-    <div class="cards">
+    <div class="cards" data-platform-list>
       ${["windows", "macos", "linux"].map((platform) => `<section data-platform="${platform}">
         <span data-recommendation hidden></span>
       </section>`).join("")}
     </div>
+    <button data-other-platforms aria-expanded="false" hidden>Install for another operating system</button>
     ${["windows-x64", "windows-arm64", "macos-x64", "macos-arm64", "debian-x64", "debian-arm64", "arch"].map((id) => `
       <div data-package="${id}"><p data-package-status>Loading</p><a data-download hidden></a><a data-checksum hidden></a></div>
     `).join("")}
@@ -108,7 +109,7 @@ describe("latest release request", () => {
 });
 
 describe("download page", () => {
-  it.each(["Windows", "Macintosh", "Linux"])("promotes %s while keeping every platform visible", async (agent) => {
+  it.each(["Windows", "Macintosh", "Linux"])("promotes %s and initially hides other platforms", async (agent) => {
     const root = fixture();
     await initializeDownloads(root, agent, response(metadata()));
     const platform = detectPlatform(agent);
@@ -116,12 +117,29 @@ describe("download page", () => {
     expect(root.querySelectorAll("[data-platform]")).toHaveLength(3);
     expect(root.querySelectorAll(".recommended")).toHaveLength(1);
     expect(root.querySelector<HTMLElement>(".recommended [data-recommendation]")!.hidden).toBe(false);
+    expect(root.querySelectorAll<HTMLElement>("[data-platform]:not(.recommended)")[0].hidden).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>("[data-other-platforms]")!.hidden).toBe(false);
+  });
+  it("reveals and hides other operating systems on request", async () => {
+    const root = fixture();
+    await initializeDownloads(root, "Windows", response(metadata()));
+    const button = root.querySelector<HTMLButtonElement>("[data-other-platforms]")!;
+    button.click();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.textContent).toBe("Hide other operating systems");
+    root.querySelectorAll<HTMLElement>("[data-platform]").forEach((card) => expect(card.hidden).toBe(false));
+    button.click();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(button.textContent).toBe("Install for another operating system");
+    expect(root.querySelectorAll<HTMLElement>("[data-platform]:not(.recommended)")[0].hidden).toBe(true);
   });
   it("does not recommend a platform for unsupported devices", async () => {
     const root = fixture();
     await initializeDownloads(root, "iPad", response(metadata()));
     expect(root.querySelector(".recommended")).toBeNull();
     expect(root.querySelector(".cards")!.firstElementChild!.getAttribute("data-platform")).toBe("windows");
+    root.querySelectorAll<HTMLElement>("[data-platform]").forEach((card) => expect(card.hidden).toBe(false));
+    expect(root.querySelector<HTMLButtonElement>("[data-other-platforms]")!.hidden).toBe(true);
   });
   it("displays the version, UTC publication date, release notes, downloads, and checksums", async () => {
     const root = fixture();
@@ -141,6 +159,19 @@ describe("download page", () => {
       expect(item.querySelector<HTMLElement>("[data-download]")!.hidden).toBe(false);
       expect(item.querySelector<HTMLElement>("[data-checksum]")!.hidden).toBe(false);
     });
+  });
+  it("highlights the documentation step after a download starts", async () => {
+    const root = fixture();
+    const nextStep = document.createElement("section");
+    nextStep.dataset.nextStep = "";
+    document.body.append(root, nextStep);
+    await initializeDownloads(root, "Windows", response(metadata()));
+    const download = root.querySelector<HTMLAnchorElement>("[data-download]")!;
+    download.addEventListener("click", (event) => event.preventDefault());
+    download.click();
+    expect(nextStep.classList.contains("download-started")).toBe(true);
+    root.remove();
+    nextStep.remove();
   });
   it("keeps unavailable packages and missing checksums unlinked", async () => {
     const root = fixture();

@@ -73,13 +73,27 @@ export async function fetchLatestRelease(fetcher: typeof fetch): Promise<Release
 export async function initializeDownloads(root: HTMLElement, userAgent: string, fetcher: typeof fetch): Promise<void> {
   const platform = detectPlatform(userAgent);
   const cards = root.querySelectorAll<HTMLElement>("[data-platform]");
+  const platformList = root.querySelector<HTMLElement>("[data-platform-list]")!;
+  const otherPlatforms = root.querySelector<HTMLButtonElement>("[data-other-platforms]")!;
   cards.forEach((card) => {
     if (card.dataset.platform === platform) {
       card.classList.add("recommended");
       card.parentElement!.prepend(card);
       card.querySelector<HTMLElement>("[data-recommendation]")!.hidden = false;
+    } else if (platform) {
+      card.hidden = true;
     }
   });
+  if (platform) {
+    platformList.classList.add("has-recommendation");
+    otherPlatforms.hidden = false;
+    otherPlatforms.addEventListener("click", () => {
+      const expanded = otherPlatforms.getAttribute("aria-expanded") === "true";
+      cards.forEach((card) => { if (!card.classList.contains("recommended")) card.hidden = expanded; });
+      otherPlatforms.setAttribute("aria-expanded", String(!expanded));
+      otherPlatforms.textContent = expanded ? "Install for another operating system" : "Hide other operating systems";
+    });
+  }
   const status = root.querySelector<HTMLElement>("[data-release-status]")!;
   const finishUnavailable = (message: string) => {
     status.textContent = message;
@@ -114,6 +128,10 @@ export async function initializeDownloads(root: HTMLElement, userAgent: string, 
       const link = item.querySelector<HTMLAnchorElement>("[data-download]")!;
       link.href = download.url;
       link.hidden = false;
+      link.addEventListener("click", () => {
+        const nextStep = document.querySelector<HTMLElement>("[data-next-step]");
+        nextStep?.classList.add("download-started");
+      });
       if (download.checksum) {
         const checksum = item.querySelector<HTMLAnchorElement>("[data-checksum]")!;
         checksum.href = download.checksum;

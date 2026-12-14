@@ -35,20 +35,32 @@ website dependencies, including Astro's shared TypeScript configuration.
 Website builds also require both dependency sets: Astro type-checks colocated
 test files that import the root Vitest dependency.
 
-The homepage navigation distinguishes Documentation, Installation, and Download.
-Install Agenthub links open the documentation's installation guide; Download
-opens the dedicated package download page. The documentation homepage presents
-three ordered visual setup cards (first provider, connect an application, and
-client configuration), followed by Concepts and Reference links.
+The homepage has one Install entry point, which opens the download page. The
+documentation starts with product orientation and setup rather than duplicating
+installation instructions. Its introduction uses the standard documentation
+layout with the side navigation, explains Agenthub in nontechnical terms, and
+presents three ordered visual setup cards (first provider, connect an application,
+and client configuration), followed by Concepts and Reference links. The former
+installation documentation URL remains as a short pointer for existing links;
+source compilation has its own reference page.
 
 The download page fetches
 the latest published, non-prerelease GitHub Release at page load, displays its
 version and publication date (UTC), and links directly to attached packages and
-available SHA-256 checksums. Detected Windows, macOS, or Linux downloads appear
-first; all platforms and CPU architecture choices remain available. Linux
-distribution and CPU architecture are not inferred. Missing packages are
-marked unavailable; failed release lookups and browsers without JavaScript have
-a GitHub Releases fallback. Older releases are linked on GitHub.
+available SHA-256 checksums. A detected Windows, macOS, or Linux platform is
+shown first while other operating systems are available through an accessible
+disclosure; unsupported and mobile devices see every choice immediately. Linux
+distribution and CPU architecture are not inferred. The page includes Windows,
+macOS, Debian/Ubuntu, and Arch installation steps and ends with a prominent link
+to first-provider setup. Download selection highlights that next step. Missing
+packages are marked unavailable; failed release lookups and browsers without
+JavaScript have a GitHub Releases fallback. Older releases are linked on GitHub.
+
+Arch x86_64 users may install the prebuilt package through the signed CAUR
+repository at `https://www.merlos.org/caur-repo/`. The install page provides its
+curl setup command, tells users to review the script and independently verify
+the signing fingerprint before running it, and retains the GitHub source package
+and source-build documentation as alternatives.
 
 Publishing a manually created GitHub Release for a matching `vX.Y.Z` tag
 triggers GitHub Actions to build Windows MSI,
@@ -69,6 +81,8 @@ does not compile a binary or publish to AUR. Building the application from this
 package still requires network access for npm and Cargo dependencies.
 The Arch recipe disables makepkg's GCC LTO locally because its native objects
 are incompatible with Rust's lld linker; Cargo's Rust LTO settings are unchanged.
+It enables Tauri's production custom protocol so the installed binary serves the
+bundled frontend rather than trying to connect to the Vite development server.
 
 ## Applications
 
