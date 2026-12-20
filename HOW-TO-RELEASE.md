@@ -20,13 +20,16 @@ For `vX.Y.Z`, the release contains:
 | macOS Apple Silicon | `agenthub-X.Y.Z-macos-aarch64.dmg` |
 | Debian/Ubuntu amd64 | `agenthub-X.Y.Z-debian-amd64.deb` |
 | Debian/Ubuntu ARM64 | `agenthub-X.Y.Z-debian-arm64.deb` |
+| Application source | `agenthub-X.Y.Z-source.tar.gz` |
 | Arch source package | `agenthub-X.Y.Z-1-arch.src.tar.gz` |
 
-Each of the seven packages has a matching `<filename>.sha256` checksum file.
+Each of the seven platform packages and the application source archive has a
+matching `<filename>.sha256` checksum file.
 `SIGNING.txt` records their signing modes. Optional GPG signing adds
 `<filename>.sha256.asc` for each package and `release-signing-key.asc`.
-The standalone whole-repository source archive is only an Arch packaging input
-and is not uploaded. GitHub's automatic source downloads are unaffected.
+The standalone whole-repository source archive is also the source URL embedded
+in the Arch PKGBUILD, so the workflow uploads it alongside the Arch source
+package. GitHub's automatic source downloads are unaffected.
 Arch remains **source-only**, not an Arch binary
 package and not published to AUR. The `1` is Arch's packaging revision (`pkgrel`).
 The Debian binaries are built on Ubuntu 22.04, and require the WebKitGTK 4.1,

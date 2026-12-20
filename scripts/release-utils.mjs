@@ -21,6 +21,7 @@ export async function assembleRelease(version, input = "artifacts", output = "re
     `agenthub-${version}-macos-aarch64.dmg`,
     `agenthub-${version}-debian-amd64.deb`,
     `agenthub-${version}-debian-arm64.deb`,
+    `agenthub-${version}-source.tar.gz`,
     `agenthub-${version}-1-arch.src.tar.gz`,
   ];
   await mkdir(output, { recursive: true });
