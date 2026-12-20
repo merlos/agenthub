@@ -223,10 +223,13 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           mv "artifacts/aur/agenthub-${version}-1.src.tar.gz" "artifacts/aur/agenthub-${version}-1-arch.src.tar.gz"
+          mv "artifacts/agenthub-${version}-source.tar.gz" artifacts/aur/
       - uses: actions/upload-artifact@v4
         with:
           name: package-sources
-          path: artifacts/aur/*-arch.src.tar.gz
+          path: |
+            artifacts/aur/agenthub-*-source.tar.gz
+            artifacts/aur/*-arch.src.tar.gz
           if-no-files-found: error
           retention-days: 14
 

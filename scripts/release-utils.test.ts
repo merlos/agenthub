@@ -30,18 +30,19 @@ describe("release assembly", () => {
   it("requires every package and generates checksums for the exact published bytes", async () => {
     readFile.mockResolvedValue(Buffer.from("package"));
     const files = await assembleRelease("1.2.3");
-    expect(files).toHaveLength(7);
+    expect(files).toHaveLength(8);
     expect(files).toContain("agenthub-1.2.3-windows-aarch64.msi");
     expect(files).toContain("agenthub-1.2.3-macos-x86_64.dmg");
     expect(files).toContain("agenthub-1.2.3-debian-amd64.deb");
     expect(mkdir).toHaveBeenCalledWith("release", { recursive: true });
     expect(files).toContain("agenthub-1.2.3-1-arch.src.tar.gz");
-    expect(files).not.toContain("agenthub-1.2.3-source.tar.gz");
+    expect(files).toContain("agenthub-1.2.3-source.tar.gz");
+    expect(readFile).toHaveBeenCalledWith("artifacts/agenthub-1.2.3-source.tar.gz");
     expect(readFile).toHaveBeenCalledWith("artifacts/agenthub-1.2.3-1-arch.src.tar.gz");
-    expect(readFile).toHaveBeenCalledTimes(7);
+    expect(readFile).toHaveBeenCalledTimes(8);
     for (const file of files) expect(cp).toHaveBeenCalledWith(expect.any(String), `release/${file}`);
     const checksum = createHash("sha256").update("package").digest("hex");
-    expect(writeFile).toHaveBeenCalledTimes(7);
+    expect(writeFile).toHaveBeenCalledTimes(8);
     for (const file of files) {
       expect(writeFile).toHaveBeenCalledWith(`release/${file}.sha256`, `${checksum}  ${file}\n`);
     }
