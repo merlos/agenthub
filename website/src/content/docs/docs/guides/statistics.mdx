@@ -1,6 +1,6 @@
 ---
 title: Statistics
-description: Interpret dashboard and provider usage metrics.
+description: Interpret dashboard, application, and provider usage metrics.
 ---
 
 import DocScreenshot from "../../../../components/DocScreenshot.astro";
@@ -8,6 +8,11 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 The overview shows request count, success rate, input and output tokens, average latency, P95 latency, 30-day traffic, and recent requests.
 
 <DocScreenshot name="overview" alt="Overview dashboard showing request count, success rate, token counts, latency metrics, daily traffic, and recent requests" caption="The overview summarizes traffic across all applications." />
+
+Each application has a statistics page with an overall retained-history summary,
+daily and monthly token charts, and details for every provider used by that
+application. The provider breakdown uses the provider recorded on each request,
+so changing an application's provider does not reassign its earlier usage.
 
 Each provider has a dedicated statistics page containing:
 

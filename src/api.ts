@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Application, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings } from "./types";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings } from "./types";
 import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
@@ -12,6 +12,7 @@ export interface AgenthubApi {
   saveApplication(application: Partial<Application> & Pick<Application, "name">): Promise<Application>;
   deleteApplication(id: string): Promise<void>;
   regenerateKey(id: string): Promise<Application>;
+  applicationStats(id: string): Promise<ApplicationStats>;
   stats(): Promise<DashboardStats>;
   providerUsage(): Promise<ProviderUsage[]>;
   providerStats(id: string): Promise<ProviderStats>;
@@ -29,6 +30,7 @@ export const tauriApi: AgenthubApi = {
   saveApplication: (application: Partial<Application> & Pick<Application, "name">) => invoke<Application>("save_application", { application }),
   deleteApplication: (id: string) => invoke<void>("delete_application", { id }),
   regenerateKey: (id: string) => invoke<Application>("regenerate_application_key", { id }),
+  applicationStats: (id: string) => invoke<ApplicationStats>("application_stats", { id }),
   stats: () => invoke<DashboardStats>("dashboard_stats"),
   providerUsage: () => invoke<ProviderUsage[]>("list_provider_usage"),
   providerStats: (id: string) => invoke<ProviderStats>("provider_stats", { id }),

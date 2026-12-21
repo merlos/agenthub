@@ -91,6 +91,8 @@ bundled frontend rather than trying to connect to the Vite development server.
 - Allocate one port and cryptographically random 320-bit key per application.
 - Regenerate keys when client credentials need to be revoked.
 - Pin an application to a provider or follow the current default provider.
+- View retained token usage for each application, including daily and monthly
+  charts and a breakdown of every provider used by that application.
 - Bind listeners only to `127.0.0.1` or `::1`.
 - Provider requests allow up to 30 minutes by default; `server.request_timeout_seconds`
   in `config.toml` can override this for slower or faster environments.
@@ -190,6 +192,10 @@ duration, excluding zero-duration requests; it is not generation-only speed.
 Statistics cover only traffic through agenthub. Metadata retention still applies:
 previously pruned history cannot be recovered, and total tokens are not lifetime
 totals when retention is limited.
+Each application has a statistics page with an all-provider retained-history
+summary, daily and monthly token charts, and retained-history details for each
+provider used by that application. The provider breakdown follows the provider
+recorded on each request, so it remains meaningful after provider selection changes.
 Request dates use `yyyy-mm-dd` and durations use human-friendly units. The
 request log auto-refreshes every 5 seconds by default. Use the Disable
 auto-refresh button to pause updates, or Enable auto-refresh to resume.
