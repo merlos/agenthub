@@ -15,6 +15,12 @@ for (const capture of captures) {
     await page.goto(capture.path);
     await expect(page.getByRole("heading", { level: 1, name: capture.heading })).toBeVisible();
     await expect(page.getByText(capture.readyText, { exact: false }).first()).toBeVisible();
+    if ("fullPage" in capture && capture.fullPage) {
+      await page.locator("aside").evaluate((sidebar) => {
+        sidebar.style.height = `${document.documentElement.scrollHeight}px`;
+        sidebar.style.position = "absolute";
+      });
+    }
     await page.screenshot({ path: `docs/assets/${capture.name}.png`, fullPage: "fullPage" in capture && capture.fullPage });
   });
 }
