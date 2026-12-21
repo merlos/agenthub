@@ -9,7 +9,7 @@ Agenthub is a Tauri desktop application with a React interface and a Rust gatewa
 
 1. A client calls its assigned `127.0.0.1` or `::1` listener.
 2. The listener validates the generated bearer key.
-3. Agenthub resolves the application’s pinned provider or the current default.
+3. Agenthub routes `prefix/model` to a selected provider, or resolves the single pinned provider/current global default. Model policy is enforced per selected provider.
 4. Model access is checked before forwarding.
 5. Compatible requests pass through; supported Anthropic or Gemini requests are translated.
 6. Status, latency, token usage, byte counts, and request identity are persisted in SQLite.

@@ -15,7 +15,7 @@ alongside the existing demo screenshots. The first-provider capture uses the
 demo-only `?demoScenario=onboarding` flag to start with empty providers,
 applications, and traffic; saving its first provider makes it default. Normal
 demo routes retain populated fixtures. Recordings use fake credentials and
-simulated model discovery; the client configuration is illustrative and does
+simulated model discovery; the client configuration preview uses fake data and does
 not demonstrate a running proxy or real provider request. Videos have playback
 controls, poster images, and written instructions, without autoplay.
 Recording-only cursor movement, target highlights, pre-action pauses, and click
@@ -90,7 +90,19 @@ bundled frontend rather than trying to connect to the Vite development server.
 - Create, edit, enable, disable, and delete application endpoints.
 - Allocate one port and cryptographically random 320-bit key per application.
 - Regenerate keys when client credentials need to be revoked.
-- Pin an application to a provider or follow the current default provider.
+- Select one or more providers for an application, or follow the current global
+  default in single-provider mode. Each selected provider has its own model policy.
+- Multi-provider connections route requests by `prefix/model` (for example,
+  `az/gpt-4o` and `ant/claude-sonnet-4-5`), including identical model IDs on
+  different providers. Single-provider connections continue to list unprefixed
+  IDs and accept both unprefixed and their own prefixed IDs.
+- The connection form supports provider/model search, per-provider model
+  selection, explicit block-all access, catalog checks, and manual refresh.
+  Checks indicate catalog availability, not guaranteed inference capability.
+- Configure client previews include the application's endpoint, generated key,
+  and a model ID. Treat copied configurations as credentials.
+- Adding a second provider warns about required client model-name changes.
+  Removing providers and changing prefixes show impact warnings.
 - View retained token usage for each application, including daily and monthly
   charts and a breakdown of every provider used by that application.
 - Bind listeners only to `127.0.0.1` or `::1`.
@@ -107,7 +119,20 @@ bundled frontend rather than trying to connect to the Vite development server.
 - After entering the API key, available models can be loaded from each provider
   and selected as the default; manual model or deployment IDs remain supported.
 - The first provider becomes the default. Deleting the default promotes the
-  next provider and affected applications fall back safely.
+  next provider. Only connections following the global default follow that change.
+  Explicit connections retain an unavailable provider reference until edited;
+  they never silently route that provider's requests elsewhere. Other selected
+  providers remain callable with their prefixes, but the aggregate catalog fails
+  until the unavailable provider is removed or replaced.
+- Every provider has a globally unique, case-insensitive prefix of 1–64 lowercase
+  letters, digits, or hyphens, starting with a letter or digit. Defaults are `oai`,
+  `ant`, `gem`, `az`, `aws`, `or`, `ds`, `ollama`, and a display-name slug for
+  compatible providers; collisions receive numbered suffixes. Prefix edits
+  require confirmation because existing prefixed client model IDs break.
+- Successful model catalogs are cached in memory for up to five minutes and
+  shared across application listeners and the UI. Refresh bypasses the cache;
+  provider edits/deletion invalidate it. Failures are not cached and a failed
+  refresh invalidates the previous catalog. No provider credentials are cached.
 
 Anthropic and Gemini currently translate non-streaming OpenAI chat requests.
 Other listed providers use OpenAI-compatible pass-through. Provider capability
@@ -115,25 +140,35 @@ errors are returned explicitly instead of sending an invalid upstream request.
 
 ## OpenAI-compatible API
 
-Application connections have three model-access modes:
+Each application-provider selection has three model-access modes. Connections
+following the global default have one policy for their effective provider:
 
 - **Default model only** (the default for new and migrated connections): only
   the effective provider's configured default model is listed and permitted.
 - **Selected models**: load available models in the connection form and check
   the model IDs to allow. An empty selection blocks every model request.
 - **All provider models**: discover the effective provider's complete model
-  list on each request, including new models. Discovery failures return
+  list using the five-minute cache, including new models after refresh or expiry. Discovery failures return
   `502 model_discovery_failed`; no broader-access fallback is used. Providers
   without a working model-list endpoint must use default-only or selected access.
 
-`GET /v1/models` returns only the enabled models. Every inference endpoint,
+`GET /v1/models` aggregates only enabled models from selected providers, discovers
+catalogs concurrently, and identifies the owner of each model. With multiple
+providers every returned ID has a prefix. If any required discovery fails, the
+whole list fails explicitly rather than silently returning a partial catalog.
+Every inference endpoint,
 including streaming and multipart requests, rejects other models with
 `403 model_not_allowed` before forwarding. JSON requests without a `model`
-use the provider's default only if allowed; multipart requests must specify
+use the provider's default only if allowed for single-provider connections.
+Multi-provider JSON requests must specify a prefixed model; missing or
+unprefixed models return `400 model_prefix_required`. An unknown or unselected
+prefix returns `403 provider_not_allowed`. Multipart requests must specify
 exactly one nonempty `model` field. Invalid or uninspectable request bodies
 return `400 invalid_request_error`.
 
-Changing the provider in the form clears model selections. Connections using
+Model selections are saved per provider and preserved while toggling provider
+selection in the form. Empty selected-model policies require an explicit
+“Intentionally block all models” choice. Connections using
 the default provider follow changes to that provider; selected-model policies
 continue to allow only their saved exact IDs, while all-model policies discover
 the newly effective provider. Provider catalog membership does not guarantee
@@ -153,8 +188,11 @@ The local API recognizes:
 - `POST /v1/audio/transcriptions`
 - `POST /v1/audio/translations`
 
-JSON and multipart requests are inspected for model access; multipart payloads
-and binary or server-sent-event responses pass through without conversion for
+JSON and multipart requests are inspected for model access. Agenthub strips its
+own prefix from the model before forwarding; only the first slash separates
+the prefix, preserving upstream IDs such as `openai/gpt-4o`. Multipart fields
+are rebuilt to rewrite only the model, preserving file contents and field headers.
+Binary and server-sent-event responses pass through without conversion for
 OpenAI-compatible providers. Streaming Anthropic and
 Gemini translation is not yet supported. Image, audio, and embedding
 availability depends on the selected upstream provider and model.
@@ -163,7 +201,7 @@ availability depends on the selected upstream provider and model.
 
 Request metadata is stored in SQLite and includes:
 
-- Application, provider, model, endpoint, and modality
+- Application, provider, upstream model, public prefixed model ID, endpoint, and modality
 - HTTP status and categorized error
 - Input and output tokens when reported by the provider
 - Total duration, request bytes, response bytes, and timestamp

@@ -7,7 +7,7 @@ import App from "./App";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-const provider = { id: "p1", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt", isDefault: true, hasSecret: true };
+const provider = { id: "p1", name: "OpenAI", kind: "openai", prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt", isDefault: true, hasSecret: true };
 const application = { id: "a1", name: "OpenCode", port: 43100, apiKey: "ah_1234567890", providerId: "p1", enabled: true };
 const stat = { id: 1, application: "OpenCode", provider: "OpenAI", model: "gpt", endpoint: "/chat/completions", modality: "text", status: 200, tokensIn: 2, tokensOut: 3, accumulatedTokensIn: 12, accumulatedTokensOut: 23, durationMs: 40, requestBytes: 10, responseBytes: 20, errorType: null, createdAt: "2026-01-01T00:00:00Z" };
 
@@ -49,6 +49,7 @@ describe("App", () => {
     expect(screen.getByLabelText("other")).toBeChecked();
     await user.selectOptions(screen.getByLabelText("Provider"), "");
     expect(screen.queryByLabelText("other")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Intentionally block all models"));
     await user.click(screen.getByText("Save changes"));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_application", expect.objectContaining({
       application: expect.objectContaining({providerId:null, modelAccess:"selected", allowedModels:[]}),
@@ -194,5 +195,78 @@ describe("App", () => {
   it("uses default provider, cancellation, fallbacks, and unlimited retention", async () => {
     const missingFields={...stat,endpoint:"",modality:"",errorType:null}; invoke.mockImplementation((command:string)=>{if(command==="dashboard_stats")return Promise.resolve({requests:1,successRate:100,tokensIn:0,tokensOut:0,averageDurationMs:0,p95DurationMs:0,daily:[],recent:[missingFields]});if(command==="get_settings")return Promise.resolve({logConversations:true,configPath:"/config",conversationLogPath:"/logs",conversationRetentionDays:0,requestMetadataDays:0});return responses(command)});
     let view=page("/"); expect(await screen.findByText("unknown")).toBeInTheDocument(); expect(screen.getByText("—")).toBeInTheDocument(); view.unmount(); const user=userEvent.setup(); view=page("/applications"); await screen.findAllByText("OpenCode"); await user.click(screen.getByText("Add application")); await user.type(screen.getByLabelText("Application name"),"Default App"); await user.click(screen.getByText("Create application")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_application",expect.objectContaining({application:expect.objectContaining({providerId:null})}))); view.unmount(); page("/settings"); expect(await screen.findByText(/unlimited days/)).toBeInTheDocument(); expect(screen.getByText("Unlimited")).toBeInTheDocument();
+  });
+  it("previews client configurations after save and from application cards", async () => {
+    const p2 = { ...provider, id: "p2", name: "Anthropic", prefix: "ant", isDefault: false };
+    const app = { ...application, modelAccess: "selected", allowedModels: ["gpt"], providers: [{ providerId: "p1", modelAccess: "selected", allowedModels: ["gpt"] }, { providerId: "p2", modelAccess: "defaultOnly", allowedModels: [] }] };
+    invoke.mockImplementation(command => command === "list_providers" ? Promise.resolve([provider, p2]) : command === "list_applications" ? Promise.resolve([app]) : command === "save_application" ? Promise.resolve(app) : command === "list_provider_models" ? Promise.resolve(["gpt"]) : responses(command));
+    const user = userEvent.setup(); page("/applications"); await screen.findAllByText("OpenCode");
+    expect(screen.getByText("OpenAI [oai], Anthropic [ant]")).toBeInTheDocument();
+    await user.click(screen.getByText("Configure client"));
+    await user.selectOptions(screen.getByLabelText("Client model"), "ant/gpt");
+    await user.click(screen.getAllByLabelText("Copy").at(-1)!);
+    const config = JSON.parse(await navigator.clipboard.readText());
+    expect(config).toEqual({ baseURL: "http://localhost:43100/v1", apiKey: application.apiKey, model: "ant/gpt" });
+    await user.click(screen.getByText("Done"));
+    await user.click(screen.getByText("Edit connection"));
+    await user.click(screen.getByText("Save changes"));
+    expect(await screen.findByRole("heading", { name: "Configure OpenCode" })).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Close"));
+  });
+  it("shows unavailable providers and empty configuration models", async () => {
+    invoke.mockImplementation(command => command === "list_applications" ? Promise.resolve([{ ...application, providerId: "missing", modelAccess: "selected", allowedModels: [] }]) : responses(command));
+    const user = userEvent.setup(); page("/applications"); await screen.findAllByText("OpenCode");
+    expect(screen.getByText("Unavailable provider")).toBeInTheDocument();
+    expect(screen.getByText("No models enabled")).toBeInTheDocument();
+    await user.click(screen.getByText("Configure client"));
+    expect(screen.getByLabelText("Client model")).toHaveValue("");
+    await user.click(screen.getByText("Done"));
+  });
+  it("validates duplicate prefixes, warns on edits, and refreshes health", async () => {
+    const p2 = { ...provider, id: "p2", name: "Other", prefix: "other", isDefault: false };
+    invoke.mockImplementation(command => command === "list_providers" ? Promise.resolve([provider, p2]) : command === "list_provider_models" ? Promise.resolve(["gpt"]) : responses(command));
+    const user = userEvent.setup(); page("/providers"); await screen.findAllByText("OpenAI");
+    await user.click(screen.getAllByLabelText("Edit")[0]);
+    await user.click(screen.getByText("Load models"));
+    await user.click(await screen.findByText("Refresh models"));
+    expect(invoke).toHaveBeenCalledWith("list_provider_models", { provider: expect.objectContaining({ id: "p1" }), refresh: true });
+    const prefix = screen.getByLabelText("Model prefix");
+    await user.clear(prefix); await user.type(prefix, "other");
+    await user.click(screen.getByText("Save provider"));
+    expect(screen.getByText(/already used/)).toBeInTheDocument();
+    await user.clear(prefix); await user.type(prefix, "new");
+    expect(screen.getByText(/Changing this prefix/)).toBeInTheDocument();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await user.click(screen.getByText("Save provider"));
+    expect(invoke).not.toHaveBeenCalledWith("save_provider", expect.anything());
+    await user.click(screen.getByText("Save provider"));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("OpenCode"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_provider", { provider: expect.objectContaining({ prefix: "new" }) }));
+  });
+  it("reports provider deletion and affected-application lookup errors", async () => {
+    invoke.mockImplementation(command => command === "list_applications" ? Promise.reject(new Error("lookup failed")) : command === "delete_provider" ? Promise.reject(new Error("delete failed")) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    expect(await screen.findByText(/lookup failed/)).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Delete"));
+    expect(await screen.findByText(/delete failed/)).toBeInTheDocument();
+  });
+  it("warns when deleting the global default and renders public log IDs", async () => {
+    invoke.mockImplementation(command => command === "list_applications" ? Promise.resolve([{ ...application, providerId: null }]) : command === "dashboard_stats" ? Promise.resolve({ requests: 1, recent: [{ ...stat, publicModel: "oai/gpt" }] }) : responses(command));
+    const user = userEvent.setup(); const view = page("/providers"); await screen.findAllByText("OpenAI");
+    await user.click(screen.getByLabelText("Delete"));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Affected applications: OpenCode"));
+    view.unmount(); page("/logs");
+    expect(await screen.findByText("oai/gpt")).toHaveAttribute("title", "Upstream model: gpt");
+    await user.type(screen.getByLabelText("Filter requests"), "oai/");
+    expect(screen.getByText("oai/gpt")).toBeInTheDocument();
+  });
+  it("confirms prefix changes even without affected applications", async () => {
+    invoke.mockImplementation(command => command === "list_applications" ? Promise.resolve([]) : responses(command));
+    const user = userEvent.setup(); page("/providers"); await screen.findAllByText("OpenAI");
+    await user.click(screen.getByLabelText("Edit"));
+    await user.clear(screen.getByLabelText("Model prefix"));
+    await user.type(screen.getByLabelText("Model prefix"), "new");
+    await user.click(screen.getByText("Save provider"));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Continue?"));
   });
 });

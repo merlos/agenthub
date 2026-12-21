@@ -1,5 +1,45 @@
 use serde::{Deserialize, Serialize};
 
+pub fn default_prefix(kind: &str, name: &str) -> String {
+    match kind {
+        "openai" => "oai".into(),
+        "anthropic" => "ant".into(),
+        "google" => "gem".into(),
+        "azure" => "az".into(),
+        "aws" => "aws".into(),
+        "openrouter" => "or".into(),
+        "deepseek" => "ds".into(),
+        "ollama" => "ollama".into(),
+        _ => {
+            let mut slug = name
+                .to_ascii_lowercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("-");
+            slug.truncate(64);
+            if slug.is_empty() {
+                "custom".into()
+            } else {
+                slug
+            }
+        }
+    }
+}
+
+pub fn validate_prefix(prefix: &str) -> Result<(), String> {
+    if prefix.is_empty()
+        || prefix.len() > 64
+        || !prefix
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || !prefix.as_bytes()[0].is_ascii_alphanumeric()
+    {
+        return Err("Prefix must be 1–64 lowercase letters, digits or hyphens, starting with a letter or digit".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Provider {
@@ -8,6 +48,7 @@ pub struct Provider {
     pub kind: String,
     pub base_url: String,
     pub default_model: String,
+    pub prefix: String,
     pub is_default: bool,
     pub has_secret: bool,
 }
@@ -20,6 +61,7 @@ pub struct ProviderInput {
     pub kind: String,
     pub base_url: String,
     pub default_model: String,
+    pub prefix: String,
     pub is_default: bool,
     pub api_key: Option<String>,
 }
@@ -33,6 +75,18 @@ pub struct Application {
     pub api_key: String,
     pub provider_id: Option<String>,
     pub enabled: bool,
+    #[serde(default)]
+    pub model_access: ModelAccess,
+    #[serde(default)]
+    pub allowed_models: Vec<String>,
+    #[serde(default)]
+    pub providers: Vec<ApplicationProvider>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplicationProvider {
+    pub provider_id: String,
     #[serde(default)]
     pub model_access: ModelAccess,
     #[serde(default)]
@@ -57,6 +111,7 @@ pub struct ApplicationInput {
     pub enabled: Option<bool>,
     pub model_access: Option<ModelAccess>,
     pub allowed_models: Option<Vec<String>>,
+    pub providers: Option<Vec<ApplicationProvider>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -66,6 +121,7 @@ pub struct RequestStat {
     pub application: String,
     pub provider: String,
     pub model: String,
+    pub public_model: String,
     pub endpoint: String,
     pub modality: String,
     pub status: u16,
@@ -178,6 +234,7 @@ pub struct RequestRecord<'a> {
     pub application_id: &'a str,
     pub provider_id: Option<&'a str>,
     pub model: &'a str,
+    pub public_model: &'a str,
     pub endpoint: &'a str,
     pub modality: &'a str,
     pub status: u16,
@@ -187,4 +244,36 @@ pub struct RequestRecord<'a> {
     pub request_bytes: u64,
     pub response_bytes: u64,
     pub error_type: Option<&'a str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_prefix_validation() {
+        for (kind, expected) in [
+            ("openai", "oai"),
+            ("anthropic", "ant"),
+            ("google", "gem"),
+            ("azure", "az"),
+            ("aws", "aws"),
+            ("openrouter", "or"),
+            ("deepseek", "ds"),
+            ("ollama", "ollama"),
+            ("compatible", "my-local-endpoint"),
+        ] {
+            assert_eq!(default_prefix(kind, " My local endpoint! "), expected);
+        }
+        assert_eq!(default_prefix("compatible", "***"), "custom");
+        assert_eq!(default_prefix("compatible", &"a".repeat(100)).len(), 64);
+        for prefix in ["az", "az2", "my-local", "1"] {
+            assert!(validate_prefix(prefix).is_ok());
+        }
+        for prefix in ["", "AZ", "a/b", "-az", "a b", "é"] {
+            assert!(validate_prefix(prefix).is_err());
+        }
+        assert!(validate_prefix(&"a".repeat(65)).is_err());
+        assert!(validate_prefix(&"a".repeat(64)).is_ok());
+    }
 }

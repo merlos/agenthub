@@ -7,7 +7,11 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 
 Agenthub supports OpenAI, Azure OpenAI, Anthropic, Google Gemini, Amazon Bedrock, OpenRouter, DeepSeek, Ollama, and generic OpenAI-compatible endpoints.
 
-Provider configuration includes a display name, kind, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually.
+Provider configuration includes a display name, kind, unique model prefix, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually.
+
+Model prefixes distinguish providers in multi-provider connections, for example `az/gpt-4o` and `oai/gpt-4o`. Suggested defaults are unique, with numbered suffixes for collisions. Prefix changes require confirmation because existing prefixed client model IDs break.
+
+Successful catalogs are cached for up to five minutes. **Refresh models** bypasses the cache. A successful catalog check does not guarantee inference or endpoint support. Deleting a provider shows affected applications; explicit selections need removal or replacement and never silently fall back.
 
 The first provider becomes the default. Select **Make default** on another provider to change where unpinned applications send requests.
 

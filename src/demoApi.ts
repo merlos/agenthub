@@ -1,5 +1,6 @@
 import type { AgenthubApi } from "./api";
 import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, TokenBucket } from "./types";
+import { connectionProviders } from "./providerModels";
 
 const copy = <T>(value: T): T => structuredClone(value);
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
@@ -7,15 +8,15 @@ const day = (offset: number) => { const value = new Date(); value.setUTCHours(12
 
 export function createDemoApi(onboarding = false): AgenthubApi {
   let providers: Provider[] = onboarding ? [] : [
-    { id: "demo-openai", name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: true, hasSecret: true },
-    { id: "demo-anthropic", name: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-sonnet-4-5", isDefault: false, hasSecret: true },
-    { id: "demo-ollama", name: "Ollama", kind: "ollama", baseUrl: "http://localhost:11434/v1", defaultModel: "qwen3:8b", isDefault: false, hasSecret: false },
+    { id: "demo-openai", name: "OpenAI", kind: "openai", prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: true, hasSecret: true },
+    { id: "demo-anthropic", name: "Anthropic", kind: "anthropic", prefix: "ant", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-sonnet-4-5", isDefault: false, hasSecret: true },
+    { id: "demo-ollama", name: "Ollama", kind: "ollama", prefix: "ollama", baseUrl: "http://localhost:11434/v1", defaultModel: "qwen3:8b", isDefault: false, hasSecret: false },
   ];
 
   let applications: Application[] = onboarding ? [] : [
-    { id: "demo-opencode", name: "OpenCode", port: 43100, apiKey: "ah_demo_opencode_not_a_real_key", providerId: null, enabled: true, modelAccess: "defaultOnly", allowedModels: [] },
-    { id: "demo-cursor", name: "Cursor", port: 43101, apiKey: "ah_demo_cursor_not_a_real_key", providerId: "demo-anthropic", enabled: true, modelAccess: "selected", allowedModels: ["claude-sonnet-4-5", "claude-haiku-4-5"] },
-    { id: "demo-continue", name: "Continue", port: 43102, apiKey: "ah_demo_continue_not_a_real_key", providerId: "demo-ollama", enabled: false, modelAccess: "all", allowedModels: [] },
+    { id: "demo-opencode", name: "OpenCode", port: 43100, apiKey: "ah_demo_opencode_not_a_real_key", providerId: null, enabled: true, modelAccess: "defaultOnly", allowedModels: [], providers: [{ providerId: "demo-openai", modelAccess: "defaultOnly", allowedModels: [] }, { providerId: "demo-anthropic", modelAccess: "defaultOnly", allowedModels: [] }] },
+    { id: "demo-cursor", name: "Cursor", port: 43101, apiKey: "ah_demo_cursor_not_a_real_key", providerId: "demo-anthropic", enabled: true, modelAccess: "selected", allowedModels: ["claude-sonnet-4-5", "claude-haiku-4-5"], providers: [{ providerId: "demo-anthropic", modelAccess: "selected", allowedModels: ["claude-sonnet-4-5", "claude-haiku-4-5"] }] },
+    { id: "demo-continue", name: "Continue", port: 43102, apiKey: "ah_demo_continue_not_a_real_key", providerId: "demo-ollama", enabled: false, modelAccess: "all", allowedModels: [], providers: [{ providerId: "demo-ollama", modelAccess: "all", allowedModels: [] }] },
   ];
 
   const requestTemplates = [
@@ -28,6 +29,7 @@ export function createDemoApi(onboarding = false): AgenthubApi {
 
   const recent: RequestStat[] = requestTemplates.map((item, index) => ({
     id: index + 1, application: item[0], provider: item[1], model: item[2], endpoint: item[3], modality: item[4], status: item[5],
+    publicModel: `${item[1] === "OpenAI" ? "oai" : "ant"}/${item[2]}`,
     tokensIn: item[6], tokensOut: item[7], accumulatedTokensIn: 184_320 - index * 8_100, accumulatedTokensOut: 72_840 - index * 3_240,
     durationMs: item[8], requestBytes: 2_400 + index * 310, responseBytes: 4_800 + index * 720,
     errorType: item[5] >= 400 ? "rate_limit" : null, createdAt: `${day(-index)}T${String(14 - index).padStart(2, "0")}:24:00Z`,
@@ -84,17 +86,18 @@ export function createDemoApi(onboarding = false): AgenthubApi {
   return {
     async providers() { return copy(providers); },
     async saveProvider(provider) {
+      if (providers.some(item => item.id !== provider.id && item.prefix.toLowerCase() === provider.prefix.toLowerCase())) throw new Error("This prefix is already used by another provider");
       const saved: Provider = { ...provider, id: provider.id || `demo-provider-${providers.length + 1}`, isDefault: providers.length === 0 || provider.isDefault, hasSecret: Boolean(provider.apiKey) || providers.find(item => item.id === provider.id)?.hasSecret || false };
       delete (saved as Provider & { apiKey?: string }).apiKey;
       providers = [...providers.filter(item => item.id !== saved.id), saved]; providerNames[saved.id] = saved.name; return copy(saved);
     },
     async providerModels(provider) { return provider.kind === "anthropic" ? ["claude-sonnet-4-5", "claude-haiku-4-5"] : provider.kind === "ollama" ? ["qwen3:8b", "gemma3:12b"] : ["gpt-5-mini", "gpt-5", "text-embedding-3-small"]; },
-    async deleteProvider(id) { providers = providers.filter(provider => provider.id !== id); },
+    async deleteProvider(id) { providers = providers.filter(provider => provider.id !== id); if (providers.length && !providers.some(provider => provider.isDefault)) providers[0].isDefault = true; },
     async setDefaultProvider(id) { providers = providers.map(provider => ({ ...provider, isDefault: provider.id === id })); },
     async applications() { return copy(applications); },
     async saveApplication(application) {
       const existing = applications.find(item => item.id === application.id);
-      const saved: Application = { id: application.id || `demo-app-${applications.length + 1}`, name: application.name, port: application.port ?? existing?.port ?? 43100 + applications.length, apiKey: application.apiKey ?? existing?.apiKey ?? "ah_demo_not_a_real_key", providerId: application.providerId ?? null, enabled: application.enabled ?? true, modelAccess: application.modelAccess ?? "defaultOnly", allowedModels: application.allowedModels ?? [] };
+      const saved: Application = { id: application.id || `demo-app-${applications.length + 1}`, name: application.name, port: application.port ?? existing?.port ?? 43100 + applications.length, apiKey: application.apiKey ?? existing?.apiKey ?? "ah_demo_not_a_real_key", providerId: application.providerId ?? null, enabled: application.enabled ?? true, modelAccess: application.modelAccess ?? "defaultOnly", allowedModels: application.allowedModels ?? [], providers: application.providers ?? connectionProviders(application) };
       applications = [...applications.filter(item => item.id !== saved.id), saved]; return copy(saved);
     },
     async deleteApplication(id) { applications = applications.filter(application => application.id !== id); },

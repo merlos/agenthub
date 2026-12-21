@@ -14,8 +14,10 @@ Each application stores:
 - A display name
 - A dedicated loopback port
 - A generated bearer key
-- A pinned provider or default-provider selection
-- A model-access policy and optional model allowlist
+- One or more selected providers, or a dynamic global-default-provider selection
+- A model-access policy and optional model allowlist for each selected provider
+
+Use **Add another provider** to select multiple providers. Their models use unique `prefix/model` IDs. The form shows catalog health checks, independent model controls, and warnings for client model-name changes. **Configure client** provides a copyable configuration containing the application key; keep it private.
 
 Disabling an application stops its listener while retaining its configuration. Deleting it removes the endpoint. Regenerating the key revokes every client still using the old value.
 
