@@ -1,3 +1,4 @@
+mod application_stats;
 mod config;
 mod conversation_log;
 mod db;
@@ -243,6 +244,11 @@ fn provider_stats(state: State<AppState>, id: String) -> Result<ProviderStats> {
 }
 
 #[tauri::command]
+fn application_stats(state: State<AppState>, id: String) -> Result<ApplicationStats> {
+    state.db.application_stats(&id).map_err(safe_error)
+}
+
+#[tauri::command]
 fn set_provider_billing_start_day(state: State<AppState>, id: String, day: u32) -> Result<()> {
     state.db.set_billing_start_day(&id, day).map_err(safe_error)
 }
@@ -363,6 +369,7 @@ pub fn run() {
             dashboard_stats,
             list_provider_usage,
             provider_stats,
+            application_stats,
             set_provider_billing_start_day,
             get_settings
         ])

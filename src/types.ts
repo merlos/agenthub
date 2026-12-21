@@ -43,6 +43,20 @@ export interface ProviderStats {
   monthly: TokenBucket[];
 }
 
+export interface ApplicationProviderStats extends TokenSummary {
+  providerId: string | null;
+  providerName: string;
+}
+
+export interface ApplicationStats {
+  applicationId: string;
+  applicationName: string;
+  historical: TokenSummary;
+  providers: ApplicationProviderStats[];
+  daily: TokenBucket[];
+  monthly: TokenBucket[];
+}
+
 export type ModelAccess = "defaultOnly" | "selected" | "all";
 
 export interface Application {

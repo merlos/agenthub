@@ -7,7 +7,7 @@ import type { ProviderStats, TokenBucket, TokenSummary } from "./types";
 const number = (value: number) => new Intl.NumberFormat().format(value);
 const decimal = (value: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value);
 
-function Summary({ title, subtitle, usage }: { title: string; subtitle: string; usage: TokenSummary }) {
+export function Summary({ title, subtitle, usage }: { title: string; subtitle: string; usage: TokenSummary }) {
   const metrics = [
     ["Input tokens", number(usage.tokensIn)],
     ["Output tokens", number(usage.tokensOut)],

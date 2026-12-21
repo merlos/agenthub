@@ -139,6 +139,26 @@ pub struct ProviderStats {
     pub monthly: Vec<TokenBucket>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplicationProviderStats {
+    pub provider_id: Option<String>,
+    pub provider_name: String,
+    #[serde(flatten)]
+    pub usage: TokenSummary,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplicationStats {
+    pub application_id: String,
+    pub application_name: String,
+    pub historical: TokenSummary,
+    pub providers: Vec<ApplicationProviderStats>,
+    pub daily: Vec<TokenBucket>,
+    pub monthly: Vec<TokenBucket>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardStats {

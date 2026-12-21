@@ -3,12 +3,13 @@ interface Props {
   name: string;
   alt: string;
   caption: string;
+  height?: number;
 }
-const { name, alt, caption } = Astro.props;
+const { name, alt, caption, height = 790 } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 ---
 
 <figure class="doc-media">
-  <img src={`${base}/screenshots/${name}.png`} width="1220" height="790" alt={alt} loading="lazy" />
+  <img src={`${base}/screenshots/${name}.png`} width="1220" height={height} alt={alt} loading="lazy" />
   <figcaption>{caption} Browser demo with simulated data.</figcaption>
 </figure>

@@ -328,6 +328,14 @@ impl Database {
         )
     }
 
+    pub fn application_stats(&self, id: &str) -> anyhow::Result<ApplicationStats> {
+        crate::application_stats::stats(
+            &self.connection.lock().unwrap(),
+            id,
+            chrono::Utc::now().date_naive(),
+        )
+    }
+
     pub fn set_billing_start_day(&self, id: &str, day: u32) -> anyhow::Result<()> {
         anyhow::ensure!(
             (1..=31).contains(&day),
@@ -447,6 +455,12 @@ fn migrate(connection: &mut Connection) -> anyhow::Result<()> {
              PRAGMA user_version=4;",
         )?;
         transaction.commit()?;
+    }
+    if version < 5 {
+        connection.execute_batch(
+            "CREATE INDEX IF NOT EXISTS requests_application_date ON requests(application_id,created_at);
+             PRAGMA user_version=5;",
+        )?;
     }
     Ok(())
 }
@@ -574,6 +588,40 @@ mod tests {
         assert_eq!(stats.p95_duration_ms, 5.0);
         assert_eq!(stats.recent[0].accumulated_tokens_in, 2);
         assert_eq!(stats.recent[0].accumulated_tokens_out, 3);
+        database
+            .record(&RequestRecord {
+                application_id: "a",
+                provider_id: Some("p1"),
+                model: "other-model",
+                endpoint: "/v1/chat/completions",
+                modality: "text",
+                status: 200,
+                tokens_in: 5,
+                tokens_out: 10,
+                duration_ms: 1000,
+                request_bytes: 20,
+                response_bytes: 40,
+                error_type: None,
+            })
+            .unwrap();
+        let application_stats = database.application_stats("a").unwrap();
+        assert_eq!(application_stats.application_name, "Editor");
+        assert_eq!(application_stats.historical.requests, 2);
+        assert_eq!(application_stats.historical.total_tokens, 20);
+        assert_eq!(application_stats.providers.len(), 2);
+        assert_eq!(
+            application_stats.providers[0].provider_id.as_deref(),
+            Some("p1")
+        );
+        assert_eq!(application_stats.providers[0].provider_name, "p1");
+        assert_eq!(application_stats.providers[0].usage.average_tokens, 15.0);
+        assert_eq!(
+            application_stats.providers[1].provider_id.as_deref(),
+            Some("p2")
+        );
+        assert_eq!(application_stats.daily.len(), 30);
+        assert_eq!(application_stats.monthly.len(), 12);
+        assert!(database.application_stats("missing").is_err());
         assert_eq!(stats.daily.len(), 30);
         assert_eq!(stats.daily.last().unwrap().requests, 1);
         assert_eq!(database.prune_requests(0).unwrap(), 0);

@@ -32,6 +32,7 @@ describe("demo api", () => {
     expect(await onboarding.providerStats(first.id)).toMatchObject({
       providerName: "Onboarding OpenAI", current: { requests: 0, totalTokens: 0 }, historical: { requests: 0, totalTokens: 0 }, daily: [], monthly: [],
     });
+    expect(await onboarding.applicationStats("missing")).toMatchObject({ applicationName: "Demo application", providers: [], daily: [], monthly: [] });
     const stats = await onboarding.providerStats(first.id);
     stats.current.totalTokens = 999;
     expect((await onboarding.providerStats(first.id)).current.totalTokens).toBe(0);
@@ -61,6 +62,8 @@ describe("demo api", () => {
     expect((await demoApi.stats()).recent[0].application).toBe("OpenCode");
 
     expect(await demoApi.providerUsage()).toHaveLength(3);
+    expect(await demoApi.applicationStats("demo-opencode")).toMatchObject({ applicationName: "OpenCode", providers: [{ providerName: "OpenAI" }, { providerName: "Anthropic" }] });
+    expect(await demoApi.applicationStats("demo-cursor")).toMatchObject({ applicationName: "Cursor", providers: [{ providerName: "Anthropic" }] });
     expect(await demoApi.settings()).toMatchObject({ logConversations: false, requestMetadataDays: 90 });
   });
 

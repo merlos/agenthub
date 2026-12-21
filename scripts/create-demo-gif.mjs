@@ -2,7 +2,7 @@ import { access, copyFile, mkdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 
 const directory = "docs/assets";
-const names = ["overview", "applications", "providers", "openai-statistics", "request-logs", "settings"];
+const names = ["overview", "applications", "opencode-statistics", "providers", "openai-statistics", "request-logs", "settings"];
 const frames = names.map(name => `${directory}/${name}.png`);
 const websiteDirectory = "website/public/screenshots";
 

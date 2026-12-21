@@ -1,5 +1,5 @@
 import type { AgenthubApi } from "./api";
-import type { Application, DashboardStats, Provider, ProviderStats, RequestStat, TokenBucket } from "./types";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, TokenBucket } from "./types";
 
 const copy = <T>(value: T): T => structuredClone(value);
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
@@ -54,6 +54,21 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     };
   };
 
+  const buildApplicationStats = (id: string): ApplicationStats => {
+    const application = applications.find(item => item.id === id);
+    const today = new Date();
+    const providersUsed = id === "demo-cursor" ? [{ id: "demo-anthropic", name: "Anthropic" }] : [
+      { id: "demo-openai", name: "OpenAI" }, { id: "demo-anthropic", name: "Anthropic" },
+    ];
+    const historical = onboarding ? emptySummary : summary(2_416, 3_842_650, 1_428_420, 37.4);
+    return {
+      applicationId: id, applicationName: application?.name ?? "Demo application", historical,
+      providers: onboarding ? [] : providersUsed.map((provider, index) => ({ providerId: provider.id, providerName: provider.name, ...summary(1_400 - index * 384, 2_400_000 - index * 960_000, 920_000 - index * 412_000, 40.2 - index * 6.8) })),
+      daily: onboarding ? [] : Array.from({ length: 30 }, (_, index) => tokenBucket(day(index - 29), index)),
+      monthly: onboarding ? [] : Array.from({ length: 12 }, (_, index) => { const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 11 + index, 1)); return tokenBucket(isoDay(date).slice(0, 7), index * 11); }),
+    };
+  };
+
   const emptySummary = { requests: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, averageTokens: 0, averageTokensPerSecond: 0 };
   const dashboard: DashboardStats = onboarding ? {
     requests: 0, successRate: 0, tokensIn: 0, tokensOut: 0, averageDurationMs: 0, p95DurationMs: 0, providerTokens: [], daily: [], recent: [],
@@ -84,6 +99,7 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     },
     async deleteApplication(id) { applications = applications.filter(application => application.id !== id); },
     async regenerateKey(id) { const application = applications.find(item => item.id === id)!; return this.saveApplication({ ...application, apiKey: "ah_demo_regenerated_not_a_real_key" }); },
+    async applicationStats(id) { return copy(buildApplicationStats(id)); },
     async stats() { return copy(dashboard); },
     async providerUsage() { return providers.map((provider, index) => ({ providerId: provider.id, totalTokens: onboarding ? 0 : 8_200_000 - index * 2_430_000, monthTokens: onboarding ? 0 : 1_940_000 - index * 510_000, periodStart: day(-29), periodEnd: day(0) })); },
     async providerStats(id) { return copy(buildProviderStats(id)); },
