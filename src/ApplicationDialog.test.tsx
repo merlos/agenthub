@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import ApplicationDialog, { ModelPolicy } from "./ApplicationDialog";
+import type { Application, Provider } from "./types";
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+const azure: Provider = { id: "az", name: "Azure", prefix: "az", kind: "compatible", defaultModel: "shared", baseUrl: "http://localhost/v1", isDefault: true, hasSecret: false };
+const anthropic: Provider = { ...azure, id: "ant", name: "Anthropic", prefix: "ant", kind: "anthropic", hasSecret: true, isDefault: false };
+const binding = (id: string) => ({ providerId: id, modelAccess: "defaultOnly" as const, allowedModels: [] });
+const multi = { id: "app", name: "Client", providers: [binding("az"), binding("ant")] };
+const setup = (app: Partial<Application> = multi, providers = [azure, anthropic]) => {
+  const onSave = vi.fn().mockResolvedValue(undefined), onClose = vi.fn();
+  const view = render(<ApplicationDialog app={app} providers={providers} onSave={onSave} onClose={onClose}/>);
+  return { user: userEvent.setup(), onSave, onClose, ...view };
+};
+
+describe("application provider configuration", () => {
+  beforeEach(() => { invoke.mockReset().mockResolvedValue(["shared", "other", "vendor/model"]); });
+  it("loads independent catalogs, searches providers, and saves multiple policies", async () => {
+    const { user, onSave } = setup();
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    expect(screen.getByText(/Multiple providers require/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Search providers"), "ant");
+    expect(screen.queryByRole("checkbox", { name: "Azure az/" })).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Search providers"));
+    await user.selectOptions(screen.getByLabelText("Model access for Azure"), "selected");
+    await user.click(screen.getByLabelText("shared"));
+    await user.click(screen.getByLabelText("vendor/model"));
+    await user.click(screen.getByRole("button", { name: "Copy model vendor/model" }));
+    expect(await navigator.clipboard.readText()).toBe("az/vendor/model");
+    await user.type(screen.getByLabelText("Search models"), "other");
+    await user.click(screen.getByText("Select all visible"));
+    await user.click(screen.getByText("Clear"));
+    await user.clear(screen.getByLabelText("Search models"));
+    await user.click(screen.getByLabelText("shared"));
+    await user.click(screen.getByLabelText("shared"));
+    await user.click(screen.getByLabelText("other"));
+    await user.selectOptions(screen.getByLabelText("Model access for Anthropic"), "all");
+    await user.click(screen.getByText("Save changes"));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ providerId: null, providers: [{ providerId: "az", modelAccess: "selected", allowedModels: ["other"] }, { providerId: "ant", modelAccess: "all", allowedModels: [] }] }));
+  });
+  it("retains selections when toggled and warns before removal", async () => {
+    const { user, onSave } = setup({ ...multi, providers: [{ providerId: "az", modelAccess: "selected", allowedModels: ["saved"] }, binding("ant")] });
+    await screen.findByLabelText("saved");
+    await user.click(screen.getByRole("checkbox", { name: "Azure az/" }));
+    await user.click(screen.getByRole("checkbox", { name: "Azure az/" }));
+    expect(screen.getByLabelText("saved")).toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Anthropic ant/" }));
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await user.click(screen.getByText("Save changes"));
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Save changes"));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ providerId: "az" }));
+    await user.click(screen.getByText("Use a single provider"));
+    expect(screen.getByLabelText("Provider")).toHaveValue("az");
+  });
+  it("requires providers and recovers from failed saves", async () => {
+    const { user, onSave } = setup();
+    await user.click(screen.getByRole("checkbox", { name: "Azure az/" }));
+    await user.click(screen.getByRole("checkbox", { name: "Anthropic ant/" }));
+    await user.click(screen.getByText("Save changes"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Select at least one provider");
+    await user.click(screen.getByRole("checkbox", { name: "Azure az/" }));
+    onSave.mockRejectedValueOnce(new Error("Could not save"));
+    await user.click(screen.getByText("Save changes"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save");
+    await user.click(screen.getByText("Cancel"));
+  });
+  it("isolates health errors and supports forced refresh", async () => {
+    invoke.mockImplementation((_: string, input: { provider: Provider }) => input.provider.id === "ant" ? Promise.reject(new Error("Anthropic offline")) : Promise.resolve(["shared"]));
+    const { user } = setup();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Anthropic offline");
+    expect(screen.getByText("Provider check failed")).toBeInTheDocument();
+    await user.click(screen.getByText("Refresh models"));
+    expect(invoke).toHaveBeenCalledWith("list_provider_models", { provider: azure, refresh: true });
+  });
+  it("adds providers to single and default-provider connections", async () => {
+    const { user, onSave } = setup({ name: "New client", providerId: "az" });
+    await user.click(screen.getByText("Add another provider"));
+    await user.click(screen.getByRole("checkbox", { name: "Anthropic ant/" }));
+    await user.click(screen.getByText("Create application"));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ providers: [binding("az"), binding("ant")] }));
+  });
+  it("starts from the global default and handles missing providers", async () => {
+    const first = setup({ name: "Client" });
+    await first.user.click(screen.getByText("Add another provider"));
+    expect(screen.getByRole("checkbox", { name: "Azure az/" })).toBeChecked();
+    await first.user.click(screen.getByRole("checkbox", { name: "Azure az/" }));
+    await first.user.click(screen.getByText("Use a single provider"));
+    expect(screen.getByLabelText("Provider")).toHaveValue("");
+    first.unmount();
+    const missing = setup({ id: "a", name: "Client", providers: [binding("missing"), binding("az")] });
+    await missing.user.click(screen.getByText("Remove unavailable provider"));
+    expect(screen.queryByText(/A provider is unavailable/)).not.toBeInTheDocument();
+    missing.unmount();
+    const noProviders = setup({ name: "Client" }, []);
+    await noProviders.user.click(screen.getByText("Add another provider"));
+    expect(screen.getByText("0 providers selected")).toBeInTheDocument();
+  });
+  it("blocks empty selections explicitly and copies single-provider IDs", async () => {
+    const { user, onSave } = setup({ name: "Client", providerId: "az", modelAccess: "selected", allowedModels: ["saved"] });
+    await user.click(screen.getByRole("button", { name: "Copy model saved" }));
+    expect(await navigator.clipboard.readText()).toBe("saved");
+    await user.click(screen.getByText("Clear"));
+    await user.click(screen.getByText("Create application"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one model");
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByLabelText("Intentionally block all models"));
+    await user.click(screen.getByText("Create application"));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ providers: [{ providerId: "az", modelAccess: "selected", allowedModels: [] }] }));
+  });
+  it("shows missing credentials and keeps default policy separate", async () => {
+    const { user, onSave } = setup({ name: "Client", modelAccess: "selected", allowedModels: ["saved"] }, [{ ...anthropic, isDefault: true, hasSecret: false }]);
+    expect(screen.getByText("Missing API key")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Application name"), " edit");
+    await user.click(screen.getByLabelText("saved"));
+    await user.click(screen.getByLabelText("Intentionally block all models"));
+    await user.click(screen.getByText("Create application"));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ providerId: null, providers: [], name: "Client edit" }));
+  });
+  it("reports in-flight loading and missing single-provider configuration", async () => {
+    let finish!: (models: string[]) => void;
+    invoke.mockImplementation(() => new Promise<string[]>(resolve => { finish = resolve; }));
+    const { user, unmount } = setup({ name: "Client", providerId: "az" });
+    await user.click(screen.getByText("Check connection"));
+    expect(screen.getByText("Checking provider…")).toBeInTheDocument();
+    await act(async () => finish(["shared"]));
+    expect(screen.getByText(/Model catalog available/)).toBeInTheDocument();
+    unmount();
+    const missing = setup({ name: "Client", providerId: "missing" }, []);
+    expect(screen.getByText("Unavailable provider")).toBeInTheDocument();
+    expect(screen.getByText("No provider configured")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Check connection"));
+    expect(screen.getByText("Check connection")).toBeDisabled();
+    missing.unmount();
+  });
+  it("handles an automatic check without a configured provider", () => {
+    render(<ModelPolicy policy={binding("")} blockAll={false} onBlock={vi.fn()} onChange={vi.fn()} automatic/>);
+    expect(screen.getByText("No provider configured")).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it("retains intentionally empty policies and transfers the default policy", async () => {
+    const first = setup({ ...multi, providers: [{ providerId: "az", modelAccess: "selected", allowedModels: [] }, binding("ant")] });
+    expect(screen.getByLabelText("Intentionally block all models")).toBeChecked();
+    await first.user.click(screen.getByLabelText("Intentionally block all models"));
+    await first.user.click(screen.getByText("Save changes"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one model");
+    await first.user.click(screen.getByLabelText("Intentionally block all models"));
+    await first.user.click(screen.getByText("Save changes"));
+    expect(first.onSave).toHaveBeenCalled();
+    first.unmount();
+    const second = setup({ name: "Default", modelAccess: "selected", allowedModels: [] });
+    await second.user.click(screen.getByLabelText("Intentionally block all models"));
+    await second.user.click(screen.getByText("Add another provider"));
+    expect(screen.getByLabelText("Intentionally block all models")).toBeChecked();
+    await second.user.click(screen.getByText("Create application"));
+    expect(second.onSave).toHaveBeenCalledWith(expect.objectContaining({ providers: [{ providerId: "az", modelAccess: "selected", allowedModels: [] }] }));
+  });
+});

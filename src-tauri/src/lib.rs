@@ -3,6 +3,7 @@ mod config;
 mod conversation_log;
 mod db;
 mod model;
+mod model_catalog;
 mod provider_stats;
 mod proxy;
 
@@ -47,6 +48,17 @@ fn list_providers(state: State<AppState>) -> Result<Vec<Provider>> {
 #[tauri::command]
 fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Provider> {
     validate_provider(&provider)?;
+    if state
+        .db
+        .providers()
+        .map_err(safe_error)?
+        .iter()
+        .any(|existing| {
+            existing.id != provider.id && existing.prefix.eq_ignore_ascii_case(&provider.prefix)
+        })
+    {
+        return Err("This prefix is already used by another provider".into());
+    }
     let id = if provider.id.is_empty() {
         Uuid::new_v4().to_string()
     } else {
@@ -64,10 +76,12 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
         kind: provider.kind,
         base_url: provider.base_url.trim_end_matches('/').to_string(),
         default_model: provider.default_model.trim().to_string(),
+        prefix: provider.prefix,
         is_default: provider.is_default,
         has_secret: has_secret(&id),
     };
     state.db.save_provider(&row).map_err(safe_error)?;
+    state.proxy.catalog.invalidate(&id);
     let mut saved = state
         .db
         .provider(&id)
@@ -78,7 +92,11 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
 }
 
 #[tauri::command]
-async fn list_provider_models(provider: ProviderInput) -> Result<Vec<String>> {
+async fn list_provider_models(
+    state: State<'_, AppState>,
+    provider: ProviderInput,
+    refresh: Option<bool>,
+) -> Result<Vec<String>> {
     validate_provider_connection(&provider)?;
     let key = provider
         .api_key
@@ -99,7 +117,24 @@ async fn list_provider_models(provider: ProviderInput) -> Result<Vec<String>> {
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|_| "Could not initialize the provider connection".to_string())?;
-    proxy::discover_models(&client, &provider.kind, &provider.base_url, &key).await
+    if provider.id.is_empty() || provider.api_key.as_ref().is_some_and(|key| !key.is_empty()) {
+        return proxy::discover_models(&client, &provider.kind, &provider.base_url, &key).await;
+    }
+    let row = Provider {
+        id: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        base_url: provider.base_url,
+        default_model: provider.default_model,
+        prefix: provider.prefix,
+        is_default: provider.is_default,
+        has_secret: !key.is_empty(),
+    };
+    state
+        .proxy
+        .catalog
+        .models(&client, &row, &key, refresh.unwrap_or(false))
+        .await
 }
 
 fn provider_secret(id: &str) -> Option<String> {
@@ -111,6 +146,7 @@ fn provider_secret(id: &str) -> Option<String> {
 #[tauri::command]
 fn delete_provider(state: State<AppState>, id: String) -> Result<()> {
     state.db.delete_provider(&id).map_err(safe_error)?;
+    state.proxy.catalog.invalidate(&id);
     if let Ok(entry) = keyring::Entry::new("agenthub", &id) {
         let _ = entry.delete_credential();
     }
@@ -135,20 +171,27 @@ async fn save_application(
     if application.name.trim().is_empty() {
         return Err("Application name is required".into());
     }
-    if let Some(provider_id) = application.provider_id.as_deref() {
-        if state
-            .db
-            .provider(provider_id)
-            .map_err(safe_error)?
-            .is_none()
-        {
-            return Err("The selected provider no longer exists".into());
-        }
-    }
     let existing = match application.id.as_deref() {
         Some(id) => state.db.application(id).map_err(safe_error)?,
         None => None,
     };
+    let available = state
+        .db
+        .providers()
+        .map_err(safe_error)?
+        .into_iter()
+        .map(|provider| provider.id)
+        .collect();
+    let retained = existing
+        .as_ref()
+        .map(|app| {
+            app.providers
+                .iter()
+                .map(|provider| provider.provider_id.clone())
+                .chain(app.provider_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let mut row = if let Some(mut current) = existing.clone() {
         current.name = application.name.trim().to_string();
         current.provider_id = application.provider_id;
@@ -164,6 +207,7 @@ async fn save_application(
             enabled: application.enabled.unwrap_or(true),
             model_access: ModelAccess::DefaultOnly,
             allowed_models: vec![],
+            providers: vec![],
         }
     };
     if let Some(access) = application.model_access {
@@ -173,6 +217,7 @@ async fn save_application(
         row.allowed_models = models;
     }
     row.allowed_models = normalize_model_selection(row.allowed_models)?;
+    apply_provider_selection(&mut row, application.providers, &available, &retained)?;
     state.db.save_application(&row).map_err(safe_error)?;
     if row.enabled {
         if let Err(error) = state.proxy.start(row.clone()).await {
@@ -188,6 +233,62 @@ async fn save_application(
         state.proxy.stop(&row.id).await;
     }
     Ok(row)
+}
+
+fn apply_provider_selection(
+    row: &mut Application,
+    providers: Option<Vec<ApplicationProvider>>,
+    available: &std::collections::HashSet<String>,
+    retained: &std::collections::HashSet<String>,
+) -> Result<()> {
+    if let Some(providers) = providers {
+        row.providers = providers;
+    } else if row.providers.len() <= 1
+        && !row.providers.iter().any(|provider| {
+            retained.contains(&provider.provider_id) && !available.contains(&provider.provider_id)
+        })
+    {
+        // Older IPC clients can still switch between a pinned and global provider.
+        row.providers = row
+            .provider_id
+            .iter()
+            .map(|id| ApplicationProvider {
+                provider_id: id.clone(),
+                model_access: row.model_access,
+                allowed_models: row.allowed_models.clone(),
+            })
+            .collect();
+    }
+    let mut seen = std::collections::HashSet::new();
+    for provider in &mut row.providers {
+        if !seen.insert(provider.provider_id.clone()) {
+            return Err("Each provider can only be selected once".into());
+        }
+        // Existing unavailable bindings can be retained while stopping or editing
+        // an app. They must never silently become a global-default connection.
+        if !available.contains(&provider.provider_id) && !retained.contains(&provider.provider_id) {
+            return Err(
+                "A selected provider no longer exists. Remove it or choose another provider".into(),
+            );
+        }
+        provider.allowed_models =
+            normalize_model_selection(std::mem::take(&mut provider.allowed_models))?;
+    }
+    row.provider_id = row
+        .providers
+        .first()
+        .filter(|_| row.providers.len() == 1)
+        .map(|provider| provider.provider_id.clone());
+    // SQLite's legacy provider FK cannot reference deleted providers; the
+    // application_providers binding retains their identity instead.
+    if row
+        .provider_id
+        .as_ref()
+        .is_some_and(|id| !available.contains(id))
+    {
+        row.provider_id = None;
+    }
+    Ok(())
 }
 
 fn normalize_model_selection(mut models: Vec<String>) -> Result<Vec<String>> {
@@ -286,6 +387,7 @@ fn get_settings(state: State<AppState>) -> Settings {
 
 fn validate_provider(provider: &ProviderInput) -> Result<()> {
     validate_provider_connection(provider)?;
+    validate_prefix(&provider.prefix)?;
     if provider.default_model.trim().is_empty() {
         return Err("Default model is required".into());
     }
@@ -382,6 +484,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn validates_and_normalizes_application_provider_selections() {
+        let available = std::collections::HashSet::from(["p1".into(), "p2".into()]);
+        let mut row = Application {
+            id: "a".into(),
+            name: "Client".into(),
+            port: 43100,
+            api_key: "unchanged".into(),
+            provider_id: Some("p1".into()),
+            enabled: true,
+            model_access: ModelAccess::Selected,
+            allowed_models: vec!["one".into(), "one".into()],
+            providers: vec![],
+        };
+        let retained = std::collections::HashSet::new();
+        apply_provider_selection(&mut row, None, &available, &retained).unwrap();
+        assert_eq!(row.providers[0].allowed_models, vec!["one"]);
+        row.provider_id = Some("p2".into());
+        apply_provider_selection(&mut row, None, &available, &retained).unwrap();
+        assert_eq!(row.providers[0].provider_id, "p2");
+        row.provider_id = None;
+        apply_provider_selection(&mut row, None, &available, &retained).unwrap();
+        assert!(row.providers.is_empty());
+        let policy = ApplicationProvider {
+            provider_id: "p1".into(),
+            model_access: ModelAccess::All,
+            allowed_models: vec![],
+        };
+        let second = ApplicationProvider {
+            provider_id: "p2".into(),
+            ..policy.clone()
+        };
+        apply_provider_selection(
+            &mut row,
+            Some(vec![policy.clone(), second.clone()]),
+            &available,
+            &retained,
+        )
+        .unwrap();
+        assert!(row.provider_id.is_none());
+        apply_provider_selection(&mut row, None, &available, &retained).unwrap();
+        assert_eq!(row.providers.len(), 2);
+        assert!(apply_provider_selection(
+            &mut row,
+            Some(vec![policy.clone(), policy.clone()]),
+            &available,
+            &retained
+        )
+        .is_err());
+        let missing = ApplicationProvider {
+            provider_id: "deleted".into(),
+            ..policy.clone()
+        };
+        assert!(apply_provider_selection(
+            &mut row,
+            Some(vec![missing.clone()]),
+            &available,
+            &retained
+        )
+        .is_err());
+        apply_provider_selection(
+            &mut row,
+            Some(vec![missing]),
+            &available,
+            &std::collections::HashSet::from(["deleted".into()]),
+        )
+        .unwrap();
+        assert!(row.provider_id.is_none());
+        assert_eq!(row.providers[0].provider_id, "deleted");
+        apply_provider_selection(
+            &mut row,
+            None,
+            &available,
+            &std::collections::HashSet::from(["deleted".into()]),
+        )
+        .unwrap();
+        assert_eq!(row.providers[0].provider_id, "deleted");
+        assert!(apply_provider_selection(
+            &mut row,
+            Some(vec![ApplicationProvider {
+                allowed_models: vec![" ".into()],
+                ..second
+            }]),
+            &available,
+            &retained
+        )
+        .is_err());
+        apply_provider_selection(&mut row, Some(vec![]), &available, &retained).unwrap();
+        assert!(row.providers.is_empty());
+    }
+
+    #[test]
     fn normalizes_model_selection_and_validates_access_inputs() {
         assert!(normalize_model_selection(vec![]).unwrap().is_empty());
         assert_eq!(
@@ -431,6 +624,7 @@ mod tests {
             kind: "compatible".into(),
             base_url: "http://localhost:11434/v1".into(),
             default_model: "model".into(),
+            prefix: "local".into(),
             is_default: false,
             api_key: None,
         };

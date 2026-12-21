@@ -5,7 +5,7 @@ import { createDemoApi, demoApi } from "./demoApi";
 export interface AgenthubApi {
   providers(): Promise<Provider[]>;
   saveProvider(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }): Promise<Provider>;
-  providerModels(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }): Promise<string[]>;
+  providerModels(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean): Promise<string[]>;
   deleteProvider(id: string): Promise<void>;
   setDefaultProvider(id: string): Promise<void>;
   applications(): Promise<Application[]>;
@@ -23,7 +23,7 @@ export interface AgenthubApi {
 export const tauriApi: AgenthubApi = {
   providers: () => invoke<Provider[]>("list_providers"),
   saveProvider: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<Provider>("save_provider", { provider }),
-  providerModels: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<string[]>("list_provider_models", { provider }),
+  providerModels: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean) => invoke<string[]>("list_provider_models", refresh === undefined ? { provider } : { provider, refresh }),
   deleteProvider: (id: string) => invoke<void>("delete_provider", { id }),
   setDefaultProvider: (id: string) => invoke<void>("set_default_provider", { id }),
   applications: () => invoke<Application[]>("list_applications"),

@@ -7,6 +7,7 @@ export default defineConfig({
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   test: {
+    include: ["src/**/*.test.{ts,tsx}", "website/src/**/*.test.ts", "scripts/**/*.test.{ts,mjs}"],
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     coverage: {

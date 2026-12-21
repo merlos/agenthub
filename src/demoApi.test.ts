@@ -24,7 +24,7 @@ describe("demo api", () => {
     expect(await onboarding.stats()).toEqual({
       requests: 0, successRate: 0, tokensIn: 0, tokensOut: 0, averageDurationMs: 0, p95DurationMs: 0, providerTokens: [], daily: [], recent: [],
     });
-    const input = { id: "", name: "Onboarding OpenAI", kind: "openai" as const, baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: false };
+    const input = { id: "", name: "Onboarding OpenAI", kind: "openai" as const, prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: false };
     const first = await onboarding.saveProvider({ ...input, apiKey: "not-a-real-key" });
     expect(first).toMatchObject({ id: "demo-provider-1", isDefault: true, hasSecret: true });
     expect(first).not.toHaveProperty("apiKey");
@@ -36,7 +36,7 @@ describe("demo api", () => {
     const stats = await onboarding.providerStats(first.id);
     stats.current.totalTokens = 999;
     expect((await onboarding.providerStats(first.id)).current.totalTokens).toBe(0);
-    const second = await onboarding.saveProvider({ ...input, name: "Second provider" });
+    const second = await onboarding.saveProvider({ ...input, prefix: "oai2", name: "Second provider" });
     expect(second.isDefault).toBe(false);
     expect((await onboarding.providers()).filter(provider => provider.isDefault)).toHaveLength(1);
     const app = await onboarding.saveApplication({ name: "OpenCode" });
@@ -68,7 +68,7 @@ describe("demo api", () => {
   });
 
   it("supports provider interactions without external services", async () => {
-    const input = { id: "", name: "Demo compatible", kind: "compatible" as const, baseUrl: "http://localhost:9000/v1", defaultModel: "demo-model", isDefault: false };
+    const input = { id: "", name: "Demo compatible", kind: "compatible" as const, prefix: "custom", baseUrl: "http://localhost:9000/v1", defaultModel: "demo-model", isDefault: false };
     const created = await demoApi.saveProvider({ ...input, apiKey: "fake" });
     expect(created).toMatchObject({ id: "demo-provider-4", hasSecret: true });
     expect(created).not.toHaveProperty("apiKey");
@@ -78,7 +78,7 @@ describe("demo api", () => {
     expect(updated.hasSecret).toBe(true);
     expect((await demoApi.providers()).find(provider => provider.id === created.id)?.name).toBe("Updated demo");
 
-    const blank: Omit<Provider, "hasSecret"> = { ...input, id: "blank-provider", name: "Blank" };
+    const blank: Omit<Provider, "hasSecret"> = { ...input, prefix: "blank", id: "blank-provider", name: "Blank" };
     expect((await demoApi.saveProvider(blank)).hasSecret).toBe(false);
     expect(await demoApi.providerModels({ ...blank, kind: "anthropic" })).toEqual(["claude-sonnet-4-5", "claude-haiku-4-5"]);
     expect(await demoApi.providerModels({ ...blank, kind: "ollama" })).toEqual(["qwen3:8b", "gemma3:12b"]);
@@ -100,6 +100,16 @@ describe("demo api", () => {
     expect(regenerated.apiKey).toBe("ah_demo_regenerated_not_a_real_key");
     await demoApi.deleteApplication(created.id);
     expect((await demoApi.applications()).some(application => application.id === created.id)).toBe(false);
+  });
+  it("validates prefixes and promotes a default after deletion", async () => {
+    const demo = createDemoApi();
+    const providers = await demo.providers();
+    await expect(demo.saveProvider({ ...providers[1], prefix: "OAI" })).rejects.toThrow("already used");
+    await demo.deleteProvider(providers[0].id);
+    expect((await demo.providers())[0].isDefault).toBe(true);
+    await demo.deleteProvider(providers[1].id);
+    await demo.deleteProvider(providers[2].id);
+    expect(await demo.providers()).toEqual([]);
   });
 
   it("updates provider billing periods", async () => {

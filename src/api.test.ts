@@ -7,7 +7,7 @@ describe("api", () => {
   beforeEach(() => invoke.mockReset().mockResolvedValue(undefined));
   it("maps every operation to its Tauri command", async () => {
     const { api, selectApi, tauriApi } = await import("./api");
-    const provider = { id: "p", name: "P", kind: "openai" as const, baseUrl: "u", defaultModel: "m", isDefault: true };
+    const provider = { id: "p", name: "P", kind: "openai" as const, prefix: "p", baseUrl: "u", defaultModel: "m", isDefault: true };
     const app = { id: "a", name: "A", port: 1, apiKey: "k", providerId: null, enabled: true };
     await api.providers(); await api.saveProvider(provider); await api.providerModels(provider); await api.deleteProvider("p"); await api.setDefaultProvider("p");
     await api.applications(); await api.saveApplication(app); await api.deleteApplication("a"); await api.regenerateKey("a"); await api.applicationStats("a");
@@ -22,5 +22,7 @@ describe("api", () => {
     expect(selectApi(false, "?demoScenario=onboarding")).toBe(tauriApi);
     expect(selectApi(true, "?demoScenario=unknown")).toBe(selectApi(true));
     expect(await selectApi(true, "?demoScenario=onboarding").providers()).toEqual([]);
+    await api.providerModels(provider, true);
+    expect(invoke).toHaveBeenCalledWith("list_provider_models", { provider, refresh: true });
   });
 });

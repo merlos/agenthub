@@ -39,7 +39,7 @@ Understand how requests flow, how providers are selected, and how access stays i
 <CardGrid>
   <LinkCard title="Architecture" description="Follow a request from your application through the local gateway to its provider." href="./concepts/architecture/" />
   <LinkCard title="Security" description="Understand loopback listeners, application keys, and write-only provider secrets." href="./concepts/security/" />
-  <LinkCard title="Provider selection" description="Choose a default provider or pin an application to a specific provider." href="./concepts/provider-selection/" />
+  <LinkCard title="Provider selection" description="Select one or more providers and distinguish their models with prefixes." href="./concepts/provider-selection/" />
   <LinkCard title="Model access" description="Allow the default model, selected models, or the provider's discovered catalog." href="./concepts/model-access/" />
 </CardGrid>
 
@@ -58,6 +58,6 @@ Look up supported endpoints, configuration settings, storage behavior, and curre
 
 1. A desktop application sends an OpenAI-compatible request to its assigned local port.
 2. Agenthub authenticates the application using its generated bearer key.
-3. The application’s explicit provider, or the current default provider, is selected.
+3. The model prefix routes to a selected provider, or the single pinned/current default provider is selected.
 4. Agenthub validates model access and forwards or translates the request.
 5. Operational metadata is recorded. Request and response bodies are logged only when conversation logging is explicitly enabled.

@@ -2,7 +2,8 @@ use crate::{
     config::Config,
     conversation_log::ConversationLogger,
     db::Database,
-    model::{Application, ModelAccess, Provider, RequestRecord},
+    model::{Application, ApplicationProvider, ModelAccess, Provider, RequestRecord},
+    model_catalog::ModelCatalog,
 };
 use axum::{
     body::{Body, Bytes},
@@ -27,6 +28,7 @@ struct HandlerState {
     db: Arc<Database>,
     client: reqwest::Client,
     conversations: ConversationLogger,
+    catalog: Arc<ModelCatalog>,
 }
 
 pub(crate) fn parse_provider_models(body: &Value) -> Vec<String> {
@@ -134,10 +136,16 @@ async fn enabled_models(
     match application.model_access {
         ModelAccess::DefaultOnly => Ok(vec![provider.default_model.clone()]),
         ModelAccess::Selected => Ok(application.allowed_models.clone()),
-        ModelAccess::All => discover_models(&state.client, &provider.kind, &provider.base_url, key)
+        ModelAccess::All => state
+            .catalog
+            .models(&state.client, provider, key, false)
             .await
             .map_err(|message| {
-                ProxyError::new(StatusCode::BAD_GATEWAY, message, "model_discovery_failed")
+                ProxyError::new(
+                    StatusCode::BAD_GATEWAY,
+                    format!("{}: {message}", provider.name),
+                    "model_discovery_failed",
+                )
             }),
     }
 }
@@ -190,11 +198,167 @@ async fn request_model(
     Ok((json, model, encoded))
 }
 
+fn route_model<'a>(
+    providers: &'a [(Provider, ApplicationProvider)],
+    requested: &str,
+    multiple: bool,
+) -> Result<(&'a Provider, &'a ApplicationProvider, String), ProxyError> {
+    if multiple {
+        let (prefix, model) = requested
+            .split_once('/')
+            .filter(|(_, model)| !model.is_empty())
+            .ok_or_else(|| {
+                ProxyError::new(
+                    StatusCode::BAD_REQUEST,
+                    "Multiple providers are enabled. Use a model ID such as prefix/model",
+                    "model_prefix_required",
+                )
+            })?;
+        let (provider, policy) = providers
+            .iter()
+            .find(|(provider, _)| provider.prefix == prefix)
+            .ok_or_else(|| {
+                ProxyError::new(
+                    StatusCode::FORBIDDEN,
+                    "This provider prefix is not enabled for this application",
+                    "provider_not_allowed",
+                )
+            })?;
+        Ok((provider, policy, model.to_owned()))
+    } else {
+        let (provider, policy) = providers.first().ok_or_else(|| {
+            ProxyError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "No provider configured",
+                "provider_unavailable",
+            )
+        })?;
+        let model = requested
+            .strip_prefix(&format!("{}/", provider.prefix))
+            .unwrap_or(requested);
+        if !requested.is_empty() && model.is_empty() {
+            return Err(ProxyError::new(
+                StatusCode::BAD_REQUEST,
+                "Model ID cannot be empty",
+                "invalid_request_error",
+            ));
+        }
+        Ok((
+            provider,
+            policy,
+            if requested.is_empty() {
+                provider.default_model.clone()
+            } else {
+                model.to_owned()
+            },
+        ))
+    }
+}
+
+// Rebuild inspected multipart fields, preserving their headers and binary contents.
+// Never perform a global byte replacement: uploaded files may contain the model ID.
+async fn rewrite_model(
+    headers: &mut HeaderMap,
+    body: &[u8],
+    model: &str,
+) -> Result<(Value, Vec<u8>), ProxyError> {
+    let invalid = || {
+        ProxyError::new(
+            StatusCode::BAD_REQUEST,
+            "Could not inspect the request model",
+            "invalid_request_error",
+        )
+    };
+    let content_type = headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if !content_type.starts_with("multipart/form-data") {
+        let mut json: Value = serde_json::from_slice(body).map_err(|_| invalid())?;
+        json.as_object_mut()
+            .ok_or_else(invalid)?
+            .insert("model".into(), json!(model));
+        let encoded = serde_json::to_vec(&json).map_err(internal)?;
+        return Ok((json, encoded));
+    }
+    let boundary = multer::parse_boundary(content_type).map_err(|_| invalid())?;
+    let bytes = Bytes::copy_from_slice(body);
+    let stream = futures_util::stream::once(async move { Ok::<_, std::io::Error>(bytes) });
+    let mut multipart = multer::Multipart::new(stream, boundary);
+    let mut fields = Vec::new();
+    let mut found = false;
+    while let Some(field) = multipart.next_field().await.map_err(|_| invalid())? {
+        let is_model = field.name() == Some("model");
+        let field_headers = field.headers().clone();
+        let bytes = field.bytes().await.map_err(|_| invalid())?;
+        let bytes = if is_model {
+            if found {
+                return Err(invalid());
+            }
+            found = true;
+            model.as_bytes().to_vec()
+        } else {
+            bytes.to_vec()
+        };
+        fields.push((field_headers, bytes));
+    }
+    if !found {
+        return Err(invalid());
+    }
+    let boundary = loop {
+        let candidate = format!("agenthub-{}", uuid::Uuid::new_v4());
+        if fields.iter().all(|(_, bytes)| {
+            !bytes
+                .windows(candidate.len())
+                .any(|window| window == candidate.as_bytes())
+        }) {
+            break candidate;
+        }
+    };
+    let mut encoded = Vec::new();
+    for (field_headers, bytes) in fields {
+        encoded.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        for (name, value) in &field_headers {
+            if name != "content-length" {
+                encoded.extend_from_slice(name.as_str().as_bytes());
+                encoded.extend_from_slice(b": ");
+                encoded.extend_from_slice(value.as_bytes());
+                encoded.extend_from_slice(b"\r\n");
+            }
+        }
+        encoded.extend_from_slice(b"\r\n");
+        encoded.extend_from_slice(&bytes);
+        encoded.extend_from_slice(b"\r\n");
+    }
+    encoded.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    headers.insert(
+        "content-type",
+        format!("multipart/form-data; boundary={boundary}")
+            .parse()
+            .map_err(internal)?,
+    );
+    headers.remove("content-length");
+    Ok((Value::Null, encoded))
+}
+
+fn provider_key(provider: &Provider) -> Result<String, ProxyError> {
+    let key = provider_secret(&provider.id).unwrap_or_default();
+    if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
+        return Err(ProxyError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{} has no API key", provider.name),
+            "provider_unavailable",
+        ));
+    }
+    Ok(key)
+}
+
 pub struct ProxyManager {
     db: Arc<Database>,
     config: Config,
     config_directory: std::path::PathBuf,
     servers: Mutex<HashMap<String, ServerHandle>>,
+    pub catalog: Arc<ModelCatalog>,
 }
 
 struct ServerHandle {
@@ -209,6 +373,7 @@ impl ProxyManager {
             config,
             config_directory: config_directory.to_path_buf(),
             servers: Mutex::new(HashMap::new()),
+            catalog: Arc::new(ModelCatalog::default()),
         }
     }
 
@@ -244,6 +409,7 @@ impl ProxyManager {
                 ))
                 .build()?,
             conversations: ConversationLogger::new(&self.config.privacy, &self.config_directory),
+            catalog: self.catalog.clone(),
         };
         let router = Router::new().fallback(forward).with_state(state);
         let shutdown = token.clone();
@@ -328,7 +494,7 @@ async fn forward_inner(
     state: &HandlerState,
     path: &str,
     method: Method,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     body: &[u8],
 ) -> Result<Response, ProxyError> {
     let started = Instant::now();
@@ -340,7 +506,7 @@ async fn forward_inner(
         )
     })?;
     let modality = modality(endpoint);
-    let application = state
+    let mut application = state
         .db
         .application(&state.app_id)
         .map_err(internal)?
@@ -382,9 +548,105 @@ async fn forward_inner(
             "authentication_error",
         ));
     }
-    let provider = match application.provider_id.as_deref() {
-        Some(id) => state.db.provider(id).map_err(internal)?,
-        None => state.db.default_provider().map_err(internal)?,
+    let mut routed_model = None;
+    let mut routed_body = None;
+    let selected_provider = if !application.providers.is_empty() {
+        let multiple = application.providers.len() > 1;
+        let mut providers = Vec::new();
+        let mut missing = false;
+        for policy in &application.providers {
+            if let Some(provider) = state.db.provider(&policy.provider_id).map_err(internal)? {
+                providers.push((provider, policy.clone()));
+            } else {
+                missing = true;
+            }
+        }
+        if endpoint == "/models" && method == Method::GET {
+            if missing {
+                return Err(ProxyError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "A selected provider was deleted. Edit this connection to remove or replace it",
+                    "provider_unavailable",
+                ));
+            }
+            let catalogs = futures_util::future::join_all(providers.iter().map(|(provider, policy)| {
+                let mut scoped = application.clone();
+                scoped.model_access = policy.model_access;
+                scoped.allowed_models = policy.allowed_models.clone();
+                async move {
+                    let key = provider_key(provider)?;
+                    let models = enabled_models(state, &scoped, provider, &key).await?;
+                    Ok::<_, ProxyError>(models.into_iter().map(|model| json!({
+                        "id": if multiple { format!("{}/{}", provider.prefix, model) } else { model },
+                        "object": "model", "owned_by": provider.name
+                    })).collect::<Vec<_>>())
+                }
+            })).await;
+            let mut data = Vec::new();
+            for catalog in catalogs {
+                match catalog {
+                    Ok(models) => data.extend(models),
+                    Err(error) => {
+                        record(
+                            state,
+                            &application,
+                            None,
+                            "",
+                            endpoint,
+                            modality,
+                            error.status,
+                            started,
+                            body.len(),
+                            0,
+                            Some(error.kind),
+                            0,
+                            0,
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+            let response_body =
+                serde_json::to_vec(&json!({"object":"list","data":data})).map_err(internal)?;
+            record(
+                state,
+                &application,
+                None,
+                "",
+                endpoint,
+                modality,
+                StatusCode::OK,
+                started,
+                body.len(),
+                response_body.len(),
+                None,
+                0,
+                0,
+            );
+            return Ok(json_bytes(StatusCode::OK, response_body));
+        }
+        let (_, requested, _) = request_model(&headers, body, "").await?;
+        let (provider, policy, model) = route_model(&providers, &requested, multiple).map_err(|error| {
+            if missing && error.kind == "provider_not_allowed" {
+                ProxyError::new(StatusCode::SERVICE_UNAVAILABLE, "A selected provider is unavailable. Edit this connection to remove or replace it", "provider_unavailable")
+            } else { error }
+        }).inspect_err(|error| {
+            record(state, &application, None, &requested, endpoint, modality, error.status, started, body.len(), 0, Some(error.kind), 0, 0);
+        })?;
+        application.model_access = policy.model_access;
+        application.allowed_models = policy.allowed_models.clone();
+        routed_body = Some(rewrite_model(&mut headers, body, &model).await?);
+        routed_model = Some(model);
+        Some(provider.clone())
+    } else {
+        None
+    };
+    let provider = match selected_provider {
+        Some(provider) => Some(provider),
+        None => match application.provider_id.as_deref() {
+            Some(id) => state.db.provider(id).map_err(internal)?,
+            None => state.db.default_provider().map_err(internal)?,
+        },
     }
     .ok_or_else(|| {
         record(
@@ -496,8 +758,17 @@ async fn forward_inner(
         return Ok(json_bytes(StatusCode::OK, response_body));
     }
 
-    let (original_json, model, request_body) =
-        request_model(&headers, body, &provider.default_model).await?;
+    let (original_json, model, request_body) = if let Some((json, encoded)) = routed_body {
+        (json, routed_model.unwrap(), encoded)
+    } else {
+        let (_, requested, _) = request_model(&headers, body, &provider.default_model).await?;
+        let model = requested
+            .strip_prefix(&format!("{}/", provider.prefix))
+            .unwrap_or(&requested)
+            .to_owned();
+        let (json, encoded) = rewrite_model(&mut headers, body, &model).await?;
+        (json, model, encoded)
+    };
     if !models.contains(&model) {
         record(
             state,
@@ -817,6 +1088,11 @@ fn streaming_response(
     let db = state.db.clone();
     let conversations = state.conversations.clone();
     let capture_response = conversations.enabled();
+    let public_model = if model.is_empty() {
+        String::new()
+    } else {
+        format!("{}/{}", provider.prefix, model)
+    };
     let stream = async_stream::stream! {
         let mut upstream_stream = upstream.bytes_stream();
         let mut response_bytes = 0_u64;
@@ -831,6 +1107,7 @@ fn streaming_response(
                         application_id: &application.id,
                         provider_id: Some(&provider.id),
                         model: &model,
+                        public_model: &public_model,
                         endpoint: &endpoint,
                         modality: &modality,
                         status: StatusCode::BAD_GATEWAY.as_u16(),
@@ -857,6 +1134,7 @@ fn streaming_response(
             application_id: &application.id,
             provider_id: Some(&provider.id),
             model: &model,
+            public_model: &public_model,
             endpoint: &endpoint,
             modality: &modality,
             status: status.as_u16(),
@@ -896,10 +1174,15 @@ fn record(
     tokens_in: u64,
     tokens_out: u64,
 ) {
+    let public_model = provider
+        .filter(|_| !model.is_empty())
+        .map(|provider| format!("{}/{}", provider.prefix, model))
+        .unwrap_or_else(|| model.to_owned());
     let _ = state.db.record(&RequestRecord {
         application_id: &application.id,
         provider_id: provider.map(|value| value.id.as_str()),
         model,
+        public_model: &public_model,
         endpoint,
         modality,
         status: status.as_u16(),
@@ -1295,6 +1578,7 @@ mod tests {
             enabled: true,
             model_access: ModelAccess::DefaultOnly,
             allowed_models: vec![],
+            providers: vec![],
         };
         db.save_application(&application).unwrap();
         let state = HandlerState {
@@ -1302,6 +1586,7 @@ mod tests {
             db: db.clone(),
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
+            catalog: Arc::new(ModelCatalog::default()),
         };
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "Bearer secret".parse().unwrap());
@@ -1446,6 +1731,7 @@ mod tests {
         assert_eq!(list(response).await["model"], "other");
         task.abort();
         let _ = task.await;
+        state.catalog.invalidate(&provider.id);
         assert_eq!(
             forward_inner(&state, "/models", Method::GET, headers, b"")
                 .await
@@ -1462,9 +1748,407 @@ mod tests {
             kind: kind.into(),
             base_url: "https://example.test/v1".into(),
             default_model: "model".into(),
+            prefix: "p".into(),
             is_default: true,
             has_secret: true,
         }
+    }
+
+    #[test]
+    fn routes_models_without_confusing_upstream_namespaces() {
+        let mut first = provider("compatible");
+        first.prefix = "az".into();
+        let mut second = first.clone();
+        second.id = "other".into();
+        second.prefix = "or".into();
+        let binding = |provider: &Provider| ApplicationProvider {
+            provider_id: provider.id.clone(),
+            model_access: ModelAccess::DefaultOnly,
+            allowed_models: vec![],
+        };
+        let providers = vec![
+            (first.clone(), binding(&first)),
+            (second.clone(), binding(&second)),
+        ];
+        assert_eq!(
+            route_model(&providers, "az/shared", true).unwrap().0.id,
+            first.id
+        );
+        assert_eq!(
+            route_model(&providers, "or/openai/shared", true).unwrap().2,
+            "openai/shared"
+        );
+        for model in ["", "shared", "az/"] {
+            assert_eq!(
+                route_model(&providers, model, true).unwrap_err().kind,
+                "model_prefix_required"
+            );
+        }
+        assert_eq!(
+            route_model(&providers, "unknown/shared", true)
+                .unwrap_err()
+                .kind,
+            "provider_not_allowed"
+        );
+        assert_eq!(
+            route_model(&providers[..1], "az/shared", false).unwrap().2,
+            "shared"
+        );
+        assert_eq!(
+            route_model(&providers[..1], "shared", false).unwrap().2,
+            "shared"
+        );
+        assert_eq!(
+            route_model(&providers[..1], "openai/shared", false)
+                .unwrap()
+                .2,
+            "openai/shared"
+        );
+        assert_eq!(route_model(&providers[..1], "", false).unwrap().2, "model");
+        assert_eq!(
+            route_model(&providers[..1], "az/", false).unwrap_err().kind,
+            "invalid_request_error"
+        );
+        assert_eq!(
+            route_model(&[], "shared", false).unwrap_err().kind,
+            "provider_unavailable"
+        );
+        assert!(provider_key(&first).unwrap().is_empty());
+        assert_eq!(
+            provider_key(&provider("openai")).unwrap_err().kind,
+            "provider_unavailable"
+        );
+    }
+
+    #[tokio::test]
+    async fn rewrites_only_multipart_model_and_preserves_files_and_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "content-type",
+            "multipart/form-data; boundary=test".parse().unwrap(),
+        );
+        headers.insert("content-length", "123".parse().unwrap());
+        let mut body = b"--test\r\nContent-Disposition: form-data; name=\"model\"\r\nContent-Length: 9\r\n\r\naz/shared\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"test.bin\"\r\nContent-Type: application/octet-stream\r\nX-Custom: yes\r\n\r\n".to_vec();
+        body.extend_from_slice(b"\x00\xffaz/shared\r\n--test--\r\n");
+        let (_, encoded) = rewrite_model(&mut headers, &body, "shared").await.unwrap();
+        assert!(headers.get("content-length").is_none());
+        let (_, model, _) = request_model(&headers, &encoded, "").await.unwrap();
+        assert_eq!(model, "shared");
+        let boundary = multer::parse_boundary(headers["content-type"].to_str().unwrap()).unwrap();
+        let stream =
+            futures_util::stream::once(
+                async move { Ok::<_, std::io::Error>(Bytes::from(encoded)) },
+            );
+        let mut multipart = multer::Multipart::new(stream, boundary);
+        multipart
+            .next_field()
+            .await
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let file = multipart.next_field().await.unwrap().unwrap();
+        assert_eq!(file.file_name(), Some("test.bin"));
+        assert_eq!(file.headers()["x-custom"], "yes");
+        assert_eq!(file.bytes().await.unwrap().as_ref(), b"\x00\xffaz/shared");
+        for invalid in [
+            b"--test\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nx\r\n--test--\r\n".as_slice(),
+            b"--test\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\na\r\n--test\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nb\r\n--test--\r\n".as_slice(),
+            b"malformed".as_slice(),
+        ] {
+            headers.insert("content-type", "multipart/form-data; boundary=test".parse().unwrap());
+            assert!(rewrite_model(&mut headers, invalid, "shared").await.is_err());
+        }
+        headers.insert("content-type", "multipart/form-data".parse().unwrap());
+        assert!(rewrite_model(&mut headers, &body, "shared").await.is_err());
+        headers.insert("content-type", "application/json".parse().unwrap());
+        for invalid in [b"[]".as_slice(), b"invalid".as_slice()] {
+            assert!(rewrite_model(&mut headers, invalid, "shared")
+                .await
+                .is_err());
+        }
+        let (json, _) = rewrite_model(
+            &mut headers,
+            br#"{"model":"az/shared","other":"az/shared"}"#,
+            "shared",
+        )
+        .await
+        .unwrap();
+        assert_eq!(json["model"], "shared");
+        assert_eq!(json["other"], "az/shared");
+    }
+
+    #[tokio::test]
+    async fn multiple_providers_aggregate_route_enforce_and_record_independently() {
+        use axum::response::IntoResponse;
+        let router = Router::new().fallback(|OriginalUri(uri): OriginalUri, method: Method, headers: HeaderMap, body: Bytes| async move {
+            assert!(headers.get("authorization").is_none());
+            if method == Method::GET {
+                axum::Json(json!({"data":[{"id":"shared"},{"id":"other"}]})).into_response()
+            } else {
+                if headers.get("content-type").is_some_and(|header| header.to_str().unwrap().starts_with("multipart/form-data")) {
+                    let (_, model, _) = request_model(&headers, &body, "").await.unwrap();
+                    assert_eq!(model, "shared");
+                    return axum::Json(json!({"model":model,"upstream":uri.path()})).into_response();
+                }
+                let mut json: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(json["model"], "shared");
+                if json["stream"] == true {
+                    return ([("content-type", "text/event-stream")], "data: {\"model\":\"shared\",\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n").into_response();
+                }
+                json["upstream"] = json!(uri.path());
+                axum::Json(json).into_response()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&directory.path().join("multi.db")).unwrap());
+        let mut first = provider("compatible");
+        first.id = "first".into();
+        first.prefix = "az".into();
+        first.default_model = "shared".into();
+        first.base_url = format!("http://{address}/azure/v1");
+        let mut second = first.clone();
+        second.id = "second".into();
+        second.prefix = "ant".into();
+        second.base_url = format!("http://{address}/anthropic/v1");
+        db.save_provider(&first).unwrap();
+        db.save_provider(&second).unwrap();
+        let mut app = Application {
+            id: "app".into(),
+            name: "Client".into(),
+            port: 43100,
+            api_key: "secret".into(),
+            provider_id: None,
+            enabled: true,
+            model_access: ModelAccess::DefaultOnly,
+            allowed_models: vec![],
+            providers: vec![
+                ApplicationProvider {
+                    provider_id: first.id.clone(),
+                    model_access: ModelAccess::Selected,
+                    allowed_models: vec!["shared".into()],
+                },
+                ApplicationProvider {
+                    provider_id: second.id.clone(),
+                    model_access: ModelAccess::All,
+                    allowed_models: vec![],
+                },
+            ],
+        };
+        db.save_application(&app).unwrap();
+        let state = HandlerState {
+            app_id: app.id.clone(),
+            db: db.clone(),
+            client: reqwest::Client::new(),
+            conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
+            catalog: Arc::new(ModelCatalog::default()),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer secret".parse().unwrap());
+        let list = forward_inner(&state, "/v1/models", Method::GET, headers.clone(), b"")
+            .await
+            .unwrap();
+        let list: Value = serde_json::from_slice(
+            &axum::body::to_bytes(list.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            list["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["az/shared", "ant/other", "ant/shared"]
+        );
+        for (prefix, path) in [
+            ("az", "/azure/v1/chat/completions"),
+            ("ant", "/anthropic/v1/chat/completions"),
+        ] {
+            let response = forward_inner(
+                &state,
+                "/v1/chat/completions",
+                Method::POST,
+                headers.clone(),
+                json!({"model":format!("{prefix}/shared")})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+            let response: Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(response["upstream"], path);
+        }
+        let stats = db.stats().unwrap();
+        assert_eq!(stats.recent[0].model, "shared");
+        assert_eq!(stats.recent[0].public_model, "ant/shared");
+        assert_eq!(stats.recent[1].public_model, "az/shared");
+        second.prefix = "new".into();
+        db.save_provider(&second).unwrap();
+        assert_eq!(db.stats().unwrap().recent[0].public_model, "ant/shared");
+        assert_eq!(
+            forward_inner(
+                &state,
+                "/chat/completions",
+                Method::POST,
+                headers.clone(),
+                br#"{"model":"ant/shared"}"#
+            )
+            .await
+            .unwrap_err()
+            .kind,
+            "provider_not_allowed"
+        );
+        second.prefix = "ant".into();
+        db.save_provider(&second).unwrap();
+        let stream = forward_inner(
+            &state,
+            "/chat/completions",
+            Method::POST,
+            headers.clone(),
+            br#"{"model":"az/shared","stream":true}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stream.headers()["content-type"], "text/event-stream");
+        let bytes = axum::body::to_bytes(stream.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains("[DONE]"));
+        let stats = db.stats().unwrap();
+        assert_eq!(stats.recent[0].public_model, "az/shared");
+        assert_eq!(stats.recent[0].tokens_in, 2);
+        assert_eq!(stats.recent[0].tokens_out, 3);
+        let mut multipart_headers = headers.clone();
+        multipart_headers.insert(
+            "content-type",
+            "multipart/form-data; boundary=test".parse().unwrap(),
+        );
+        let multipart = b"--test\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nant/shared\r\n--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"binary.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\xffant/shared\r\n--test--\r\n";
+        let response = forward_inner(
+            &state,
+            "/audio/transcriptions",
+            Method::POST,
+            multipart_headers,
+            multipart,
+        )
+        .await
+        .unwrap();
+        let response: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(response["model"], "shared");
+        assert_eq!(response["upstream"], "/anthropic/v1/audio/transcriptions");
+        for (body, kind) in [
+            (r#"{}"#, "model_prefix_required"),
+            (r#"{"model":"shared"}"#, "model_prefix_required"),
+            (r#"{"model":"none/shared"}"#, "provider_not_allowed"),
+            (r#"{"model":"az/other","stream":true}"#, "model_not_allowed"),
+        ] {
+            assert_eq!(
+                forward_inner(
+                    &state,
+                    "/v1/chat/completions",
+                    Method::POST,
+                    headers.clone(),
+                    body.as_bytes()
+                )
+                .await
+                .unwrap_err()
+                .kind,
+                kind
+            );
+        }
+        second.base_url = "http://127.0.0.1:1".into();
+        db.save_provider(&second).unwrap();
+        state.catalog.invalidate(&second.id);
+        let error = forward_inner(&state, "/models", Method::GET, headers.clone(), b"")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, "model_discovery_failed");
+        assert!(error.message.contains(&second.name));
+        assert!(forward_inner(
+            &state,
+            "/chat/completions",
+            Method::POST,
+            headers.clone(),
+            br#"{"model":"az/shared"}"#
+        )
+        .await
+        .is_ok());
+        db.delete_provider(&second.id).unwrap();
+        assert_eq!(
+            forward_inner(&state, "/models", Method::GET, headers.clone(), b"")
+                .await
+                .unwrap_err()
+                .kind,
+            "provider_unavailable"
+        );
+        assert!(forward_inner(
+            &state,
+            "/chat/completions",
+            Method::POST,
+            headers.clone(),
+            br#"{"model":"az/shared"}"#
+        )
+        .await
+        .is_ok());
+        assert_eq!(
+            forward_inner(
+                &state,
+                "/chat/completions",
+                Method::POST,
+                headers.clone(),
+                br#"{"model":"ant/shared"}"#
+            )
+            .await
+            .unwrap_err()
+            .kind,
+            "provider_unavailable"
+        );
+        app.providers.truncate(1);
+        db.save_application(&app).unwrap();
+        for body in [
+            br#"{"model":"shared"}"#.as_slice(),
+            br#"{"model":"az/shared"}"#.as_slice(),
+            b"{}".as_slice(),
+        ] {
+            assert!(forward_inner(
+                &state,
+                "/chat/completions",
+                Method::POST,
+                headers.clone(),
+                body
+            )
+            .await
+            .is_ok());
+        }
+        let response = forward_inner(&state, "/models", Method::GET, headers, b"")
+            .await
+            .unwrap();
+        let list: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(list["data"][0]["id"], "shared");
+        task.abort();
+        let _ = task.await;
     }
 
     #[test]
@@ -1621,6 +2305,7 @@ mod tests {
             enabled: true,
             model_access: ModelAccess::DefaultOnly,
             allowed_models: vec![],
+            providers: vec![],
         };
         database.save_application(&application).unwrap();
         let mut config = Config::default();

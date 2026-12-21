@@ -18,7 +18,7 @@ export OPENAI_BASE_URL="http://localhost:43100/v1"
 export OPENAI_API_KEY="ah_..."
 ```
 
-Replace both example values with those copied from your own application card. The walkthrough's shell configuration is illustrative; it does not execute a command or contact a provider.
+Replace both example values with those copied from your own application card. The walkthrough uses fake credentials in the browser demo and shows **Configure client**; it does not execute a command or contact a provider.
 
 <DocScreenshot name="applications" alt="Applications page showing the Base URL and API key copy buttons on each client card" caption="Copy both configuration values from the same application card." />
 
@@ -26,6 +26,10 @@ Every application has a different port and key. Do not reuse a connection for un
 
 ## Model selection
 
-The model sent by the client must comply with that application’s [model-access policy](../../concepts/model-access/). A request without a JSON `model` uses the effective provider’s default only when that model is allowed.
+The model sent by the client must comply with the selected provider’s [model-access policy](../../concepts/model-access/). With one provider, a request without a JSON `model` uses its default only when allowed.
+
+With multiple providers, explicitly set `model` to `prefix/model`, for example `ant/claude-sonnet-4-5`. Requests without a model or with an unprefixed model are rejected. Provider prefixes distinguish identical models from different providers.
+
+Select **Configure client** on the application card for a copyable configuration with a model selector. The configuration contains your generated application key: keep it private. For all-model policies, the preview offers the provider's configured default as an example; use the catalog to verify which models are available.
 
 Use `GET /v1/models` against the application endpoint to inspect the models visible to that client.

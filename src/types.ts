@@ -6,6 +6,7 @@ export interface Provider {
   kind: ProviderKind;
   baseUrl: string;
   defaultModel: string;
+  prefix: string;
   isDefault: boolean;
   hasSecret: boolean;
 }
@@ -68,6 +69,13 @@ export interface Application {
   enabled: boolean;
   modelAccess: ModelAccess;
   allowedModels: string[];
+  providers: ApplicationProvider[];
+}
+
+export interface ApplicationProvider {
+  providerId: string;
+  modelAccess: ModelAccess;
+  allowedModels: string[];
 }
 
 export interface DashboardStats {
@@ -87,6 +95,7 @@ export interface RequestStat {
   application: string;
   provider: string;
   model: string;
+  publicModel: string;
   endpoint: string;
   modality: string;
   status: number;

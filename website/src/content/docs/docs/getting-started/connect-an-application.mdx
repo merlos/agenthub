@@ -10,8 +10,8 @@ import DocVideo from "../../../../components/DocVideo.astro";
 
 1. Open **Applications** and select **Add application**.
 2. Give the connection a recognizable name, such as `OpenCode` or `Cursor`.
-3. Use the default provider or pin the application to a specific provider.
-4. Select a model-access policy.
+3. Use the default provider, pin the application to a specific provider, or choose **Add another provider** to select multiple providers.
+4. Select a model-access policy for each provider. Use search and checkboxes to allow particular models, or choose default-only/all models.
 5. Save the application.
 
 Agenthub allocates a loopback port and creates a cryptographically random 320-bit bearer key. The application card displays the values needed by your client:
@@ -22,6 +22,10 @@ API key:  ah_...
 ```
 
 Your allocated port may differ from this example. Always use the values on your own application card.
+
+For multiple providers, clients must use prefixed model IDs such as `az/gpt-4o` or `ant/claude-sonnet-4-5`. Adding the second provider changes existing unprefixed model names. Provider prefixes are edited on the **Providers** page.
+
+Use **Check connection** or **Load models** to check catalog access and **Refresh models** to bypass the five-minute cache. Catalog checks do not guarantee inference support. After saving, **Configure client** offers a copyable configuration containing your application key and a model ID.
 
 <DocScreenshot name="applications" alt="Application cards for OpenCode, Cursor, and Continue, showing separate base URLs, masked keys, and provider selections" caption="Each application card has its own endpoint and key-copy controls." />
 

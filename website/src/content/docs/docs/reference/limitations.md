@@ -11,6 +11,9 @@ description: Current capability boundaries and expected behavior.
 - Providers that omit usage still appear in statistics with zero token counts.
 - Metadata removed by retention cannot be reconstructed; retained totals are not necessarily lifetime totals.
 - Providers without a working model-list endpoint cannot use **All provider models** and should use default-only or selected-model policy.
+- Multi-provider connections require prefixed model IDs. Adding a second provider or editing a provider prefix requires updating client model names.
+- Catalog checks do not guarantee inference access or endpoint capabilities. Cached catalogs may be up to five minutes old; manual refresh bypasses the cache.
+- Aggregate model discovery fails if any required catalog is unavailable; partial model lists and automatic fallback are not supported.
 - Configuration file changes require an application restart.
 
 Capability errors are returned explicitly rather than sending a known-invalid upstream request.
