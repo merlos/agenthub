@@ -23,6 +23,8 @@ const providerDefaults: Record<ProviderKind, { url: string; model: string; hint:
 const providerNeedsKey = (kind: ProviderKind) => kind !== "ollama" && kind !== "compatible";
 
 function Layout() {
+  const [version, setVersion] = useState("Loading version…");
+  useEffect(() => { api.version().then(value => setVersion(`Version ${value}`)).catch(() => setVersion("Version unavailable")); }, []);
   return <div className="shell">
     <aside>
       <div className="brand"><div className="brand-mark"><Box size={20}/></div><div><b>agenthub</b><small>AI gateway</small></div></div>
@@ -34,6 +36,7 @@ function Layout() {
         <NavLink to="/settings"><SettingsIcon/>Settings</NavLink>
       </nav>
       <div className="secure"><ShieldCheck/><div><b>Local & secure</b><small>Secrets stay on this device</small></div></div>
+      <div className="app-version">{version}</div>
     </aside>
     <main><Routes><Route path="/" element={<Dashboard/>}/><Route path="/applications" element={<Applications/>}/><Route path="/applications/:id/stats" element={<ApplicationStatsPage/>}/><Route path="/providers" element={<Providers/>}/><Route path="/providers/:id/stats" element={<ProviderStatsPage/>}/><Route path="/logs" element={<Logs/>}/><Route path="/settings" element={<SettingsPage/>}/></Routes></main>
   </div>;

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { version } from "../package.json";
 import { createDemoApi, demoApi } from "./demoApi";
 import type { Provider } from "./types";
 
@@ -45,6 +46,8 @@ describe("demo api", () => {
     expect(await createDemoApi().providers()).toHaveLength(3);
   });
   it("provides complete, isolated marketing data", async () => {
+    expect(await demoApi.version()).toBe(version);
+    expect(await createDemoApi(true).version()).toBe(version);
     const providers = await demoApi.providers();
     expect(providers.map(provider => provider.name)).toEqual(["OpenAI", "Anthropic", "Ollama"]);
     providers[0].name = "Changed copy";

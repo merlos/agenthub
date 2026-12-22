@@ -22,6 +22,11 @@ Recording-only cursor movement, target highlights, pre-action pauses, and click
 pulses identify buttons and fields before interaction. These effects do not
 alter the application UI or regular screenshot captures.
 
+## Version
+
+The installed application version appears at the bottom of the sidebar. Run
+`agenthub --version` to print the version without starting the desktop app.
+
 ## Packaging
 
 Agenthub is licensed under `GPL-3.0-or-later`. The root `LICENSE` contains the

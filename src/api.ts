@@ -3,6 +3,7 @@ import type { Application, ApplicationStats, DashboardStats, Provider, ProviderS
 import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
+  version(): Promise<string>;
   providers(): Promise<Provider[]>;
   saveProvider(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }): Promise<Provider>;
   providerModels(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean): Promise<string[]>;
@@ -21,6 +22,7 @@ export interface AgenthubApi {
 }
 
 export const tauriApi: AgenthubApi = {
+  version: () => invoke<string>("app_version"),
   providers: () => invoke<Provider[]>("list_providers"),
   saveProvider: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<Provider>("save_provider", { provider }),
   providerModels: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean) => invoke<string[]>("list_provider_models", refresh === undefined ? { provider } : { provider, refresh }),

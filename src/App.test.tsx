@@ -12,6 +12,7 @@ const application = { id: "a1", name: "OpenCode", port: 43100, apiKey: "ah_12345
 const stat = { id: 1, application: "OpenCode", provider: "OpenAI", model: "gpt", endpoint: "/chat/completions", modality: "text", status: 200, tokensIn: 2, tokensOut: 3, accumulatedTokensIn: 12, accumulatedTokensOut: 23, durationMs: 40, requestBytes: 10, responseBytes: 20, errorType: null, createdAt: "2026-01-01T00:00:00Z" };
 
 function responses(command: string) {
+  if (command === "app_version") return Promise.resolve("1.2.3-test");
   if (command === "list_providers") return Promise.resolve([provider]);
   if (command === "list_provider_usage") return Promise.resolve([{ providerId: "p1", totalTokens: 5, monthTokens: 3, periodStart: "2026-01-01", periodEnd: "2026-01-31" }]);
   if (command === "list_applications") return Promise.resolve([application]);
@@ -23,6 +24,15 @@ function page(path: string) { return render(<MemoryRouter initialEntries={[path]
 
 describe("App", () => {
   beforeEach(() => { invoke.mockReset().mockImplementation(responses); });
+  it("shows the application version in the sidebar", async () => {
+    page("/");
+    expect(await screen.findByText("Version 1.2.3-test")).toBeInTheDocument();
+  });
+  it("handles an unavailable application version", async () => {
+    invoke.mockImplementation(command => command === "app_version" ? Promise.reject(new Error("unavailable")) : responses(command));
+    page("/");
+    expect(await screen.findByText("Version unavailable")).toBeInTheDocument();
+  });
   it("shows dashboard metrics and request rows", async () => { page("/"); expect(await screen.findByText("100.0%")).toBeInTheDocument(); expect(screen.getByText("55ms")).toBeInTheDocument(); expect(screen.queryByText("Token usage by provider")).not.toBeInTheDocument(); expect(screen.getByText("30-day traffic")).toBeInTheDocument(); expect(screen.getByText("/chat/completions")).toBeInTheDocument(); expect(screen.getByText("2026-01-01")).toBeInTheDocument(); expect(screen.getAllByText("OpenCode").length).toBeGreaterThan(0); });
   it("shows and edits applications", async () => {
     const user=userEvent.setup(); page("/applications"); expect((await screen.findAllByText("OpenCode")).length).toBeGreaterThan(0); await user.click(screen.getByText("Edit connection")); await user.clear(screen.getByLabelText("Application name")); await user.type(screen.getByLabelText("Application name"),"Editor"); await user.click(screen.getByText("Save changes")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_application",expect.objectContaining({application:expect.objectContaining({name:"Editor"})})));
@@ -156,15 +166,16 @@ describe("App", () => {
     vi.useFakeTimers();
     let resolve!: (value: unknown) => void;
     let reject!: (error: Error) => void;
-    invoke.mockImplementation(() => new Promise((ok, fail) => { resolve = ok; reject = fail; }));
+    invoke.mockImplementation(command => command === "app_version" ? responses(command) : new Promise((ok, fail) => { resolve = ok; reject = fail; }));
+    const refreshCalls = () => invoke.mock.calls.filter(([command]) => command === "dashboard_stats").length;
     const view = page("/logs");
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(refreshCalls()).toBe(1);
       view.unmount();
       await act(async () => { if (failure) reject(new Error("late error")); else resolve({ recent: [stat] }); });
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(refreshCalls()).toBe(1);
     } finally { view.unmount(); vi.useRealTimers(); }
   });
   it("closes dialogs with cancel, close, and backdrop", async () => { const user=userEvent.setup(); page("/applications"); await screen.findAllByText("OpenCode"); await user.click(screen.getByText("Add application")); await user.click(screen.getByText("Cancel")); expect(screen.queryByText("Create application")).not.toBeInTheDocument(); await user.click(screen.getByText("Add application")); await user.click(screen.getByLabelText("Close")); await user.click(screen.getByText("Add application")); fireEvent.mouseDown(document.querySelector(".modal-bg")!); expect(screen.queryByText("Create application")).not.toBeInTheDocument(); });
