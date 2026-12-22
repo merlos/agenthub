@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import type { AgenthubApi } from "./api";
 import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, TokenBucket } from "./types";
 import { connectionProviders } from "./providerModels";
@@ -84,6 +85,7 @@ export function createDemoApi(onboarding = false): AgenthubApi {
   };
 
   return {
+    async version() { return version; },
     async providers() { return copy(providers); },
     async saveProvider(provider) {
       if (providers.some(item => item.id !== provider.id && item.prefix.toLowerCase() === provider.prefix.toLowerCase())) throw new Error("This prefix is already used by another provider");

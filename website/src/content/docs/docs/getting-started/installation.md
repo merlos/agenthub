@@ -9,4 +9,8 @@ directs you to the first setup guide.
 
 [**Install Agenthub →**](/agenthub/download/)
 
+The installed version appears at the bottom of the Agenthub sidebar. You can
+also run `agenthub --version` from a terminal to print it without opening the app
+(use the executable's full path if it is not on your PATH).
+
 If you want to compile Agenthub yourself, see [Build from source](../../reference/build-from-source/).

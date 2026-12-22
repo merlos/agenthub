@@ -433,6 +433,11 @@ fn random_key() -> String {
     )
 }
 
+#[tauri::command]
+fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -459,6 +464,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_version,
             list_providers,
             save_provider,
             list_provider_models,
@@ -482,6 +488,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_version_matches_package_version() {
+        assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn validates_and_normalizes_application_provider_selections() {
