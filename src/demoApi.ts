@@ -1,6 +1,6 @@
 import { version } from "../package.json";
 import type { AgenthubApi } from "./api";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, SettingsValues, TokenBucket } from "./types";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderStatus, RequestStat, SettingsValues, TokenBucket } from "./types";
 import { connectionProviders } from "./providerModels";
 
 const copy = <T>(value: T): T => structuredClone(value);
@@ -13,6 +13,12 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     { id: "demo-anthropic", name: "Anthropic", kind: "anthropic", prefix: "ant", baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-sonnet-4-5", isDefault: false, hasSecret: true },
     { id: "demo-ollama", name: "Ollama", kind: "ollama", prefix: "ollama", baseUrl: "http://localhost:11434/v1", defaultModel: "qwen3:8b", isDefault: false, hasSecret: false },
   ];
+
+  const statuses = new Map<string, ProviderStatus>();
+  if (!onboarding) {
+    statuses.set("demo-openai", { providerId: "demo-openai", state: "passed", checkedAt: new Date().toISOString(), httpStatus: null, detail: null });
+    statuses.set("demo-ollama", { providerId: "demo-ollama", state: "failed", checkedAt: new Date().toISOString(), httpStatus: null, detail: "Could not connect to the provider. Check the base URL, network, and provider service." });
+  }
 
   let applications: Application[] = onboarding ? [] : [
     { id: "demo-opencode", name: "OpenCode", port: 43100, apiKey: "ah_demo_opencode_not_a_real_key", providerId: null, enabled: true, modelAccess: "defaultOnly", allowedModels: [], providers: [{ providerId: "demo-openai", modelAccess: "defaultOnly", allowedModels: [] }, { providerId: "demo-anthropic", modelAccess: "defaultOnly", allowedModels: [] }] },
@@ -72,7 +78,7 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     };
   };
 
-  const activeSettings: SettingsValues = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 90 };
+  const activeSettings: SettingsValues = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 90 };
   let savedSettings = copy(activeSettings);
   let settingsRevision = 0;
   const settingsSnapshot = () => ({ configPath: "~/.config/agenthub-demo/config.toml", defaultConversationLogPath: "~/.agenthub-demo/conversations", statisticsDirectory: "~/.agenthub-demo", active: copy(activeSettings), saved: copy(savedSettings), revision: String(settingsRevision) });
@@ -95,10 +101,16 @@ export function createDemoApi(onboarding = false): AgenthubApi {
       if (providers.some(item => item.id !== provider.id && item.prefix.toLowerCase() === provider.prefix.toLowerCase())) throw new Error("This prefix is already used by another provider");
       const saved: Provider = { ...provider, id: provider.id || `demo-provider-${providers.length + 1}`, isDefault: providers.length === 0 || provider.isDefault, hasSecret: Boolean(provider.apiKey) || providers.find(item => item.id === provider.id)?.hasSecret || false };
       delete (saved as Provider & { apiKey?: string }).apiKey;
-      providers = [...providers.filter(item => item.id !== saved.id), saved]; providerNames[saved.id] = saved.name; return copy(saved);
+      providers = [...providers.filter(item => item.id !== saved.id), saved]; providerNames[saved.id] = saved.name; statuses.delete(saved.id); return copy(saved);
     },
     async providerModels(provider) { return provider.kind === "anthropic" ? ["claude-sonnet-4-5", "claude-haiku-4-5"] : provider.kind === "ollama" ? ["qwen3:8b", "gemma3:12b"] : ["gpt-5-mini", "gpt-5", "text-embedding-3-small"]; },
-    async deleteProvider(id) { providers = providers.filter(provider => provider.id !== id); if (providers.length && !providers.some(provider => provider.isDefault)) providers[0].isDefault = true; },
+    async providerStatuses() { return copy([...statuses.values()]); },
+    async checkProviderStatus(id) {
+      if (!providers.some(provider => provider.id === id)) throw new Error("The provider no longer exists.");
+      const status: ProviderStatus = { providerId: id, state: "passed", checkedAt: new Date().toISOString(), httpStatus: null, detail: null };
+      statuses.set(id, status); return copy(status);
+    },
+    async deleteProvider(id) { statuses.delete(id); providers = providers.filter(provider => provider.id !== id); if (providers.length && !providers.some(provider => provider.isDefault)) providers[0].isDefault = true; },
     async setDefaultProvider(id) { providers = providers.map(provider => ({ ...provider, isDefault: provider.id === id })); },
     async applications() { return copy(applications); },
     async saveApplication(application) {

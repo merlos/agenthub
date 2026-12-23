@@ -922,15 +922,7 @@ async fn forward_inner(
             request = request.header(name, value);
         }
     }
-    request = match provider.kind.as_str() {
-        "azure" => request.header("api-key", &key),
-        "anthropic" => request
-            .header("x-api-key", &key)
-            .header("anthropic-version", "2023-06-01"),
-        "google" => request,
-        _ if !key.is_empty() => request.bearer_auth(&key),
-        _ => request,
-    };
+    request = authenticate_provider(request, &provider.kind, &key);
     let upstream = request.body(adapted.body).send().await.map_err(|_| {
         record(
             state,
@@ -1017,6 +1009,126 @@ async fn forward_inner(
         &response_body,
     );
     response_with_headers(status, &response_headers, Body::from(response_body))
+}
+
+fn authenticate_provider(
+    request: reqwest::RequestBuilder,
+    kind: &str,
+    key: &str,
+) -> reqwest::RequestBuilder {
+    match kind {
+        "azure" => request.header("api-key", key),
+        "anthropic" => request
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01"),
+        "google" => request,
+        _ if !key.is_empty() => request.bearer_auth(key),
+        _ => request,
+    }
+}
+
+type CheckResult = std::result::Result<(), (Option<u16>, &'static str)>;
+
+fn check_http_error(status: u16) -> &'static str {
+    match status {
+        400 | 422 => "The provider rejected the test request. Check the model and endpoint; this model may not support the test parameters.",
+        401 | 403 => "Authentication or permission denied. Check the API key and access to the default model.",
+        404 => "The endpoint or default model was not found. Check the base URL and model or deployment ID.",
+        429 => "The provider reported a rate or quota limit. Check usage and billing, then retry.",
+        500..=599 => "The provider reported a server error. Try again later or check the provider's service status.",
+        _ => "The provider rejected the test request. Check the provider configuration and service status.",
+    }
+}
+
+/// Test the configured model directly, without recording client traffic or conversation bodies.
+pub(crate) async fn check_provider(
+    client: &reqwest::Client,
+    provider: &Provider,
+    key: &str,
+) -> CheckResult {
+    if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
+        return Err((
+            None,
+            "No API key is available. Configure the key or unlock your system keyring.",
+        ));
+    }
+    // Reasoning can consume output tokens before the model produces visible text.
+    // Use the newer limit for OpenAI and Azure; deployment names are not reliable
+    // indicators of model family. Other adapters expect the max_tokens field.
+    let body = if matches!(provider.kind.as_str(), "openai" | "azure") {
+        json!({"model": provider.default_model, "messages": [{"role": "user", "content": "Hi"}], "max_completion_tokens": 1024, "stream": false})
+    } else {
+        json!({"model": provider.default_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1024, "stream": false})
+    };
+    let raw =
+        serde_json::to_vec(&body).map_err(|_| (None, "Could not prepare the test request."))?;
+    let adapted = adapt_request(
+        provider,
+        "/v1/chat/completions",
+        &provider.default_model,
+        key,
+        &body,
+        &raw,
+    )
+    .map_err(|_| {
+        (
+            None,
+            "Could not prepare the test request. Check the provider configuration.",
+        )
+    })?;
+    let request = client
+        .post(adapted.url)
+        .header("content-type", "application/json")
+        .body(adapted.body);
+    let response = authenticate_provider(request, &provider.kind, key).send().await.map_err(|error| {
+        if error.is_timeout() { (None, "The test timed out. Check connectivity or whether the model is still loading.") }
+        else { (None, "Could not connect to the provider. Check the base URL, network, and provider service.") }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err((Some(status.as_u16()), check_http_error(status.as_u16())));
+    }
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| (None, "The provider response could not be read."))?;
+        if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
+            return Err((None, "The provider response was too large to verify."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| (None, "The provider returned an invalid chat response."))?;
+    if check_response_has_text(&provider.kind, &value) {
+        Ok(())
+    } else {
+        Err((None, "The provider returned no verifiable text; the test may need more output tokens or the response format may be unsupported."))
+    }
+}
+
+fn check_response_has_text(kind: &str, value: &Value) -> bool {
+    let has_text = |value: &Value| value.as_str().is_some_and(|text| !text.trim().is_empty());
+    match kind {
+        "anthropic" => value
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("text").is_some_and(has_text))
+            }),
+        "google" => value
+            .pointer("/candidates/0/content/parts")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("text").is_some_and(has_text))
+            }),
+        _ => value
+            .pointer("/choices/0/message/content")
+            .is_some_and(has_text),
+    }
 }
 
 struct AdaptedRequest {
@@ -1886,6 +1998,178 @@ mod tests {
             prefix: "p".into(),
             is_default: true,
             has_secret: true,
+        }
+    }
+
+    #[test]
+    fn provider_check_requires_nonempty_text() {
+        for (kind, response) in [
+            ("openai", json!({"choices":[{"message":{"content":"Hi"}}]})),
+            ("anthropic", json!({"content":[{"text":"Hi"}]})),
+            (
+                "google",
+                json!({"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}),
+            ),
+        ] {
+            assert!(check_response_has_text(kind, &response));
+            assert!(!check_response_has_text(kind, &json!({})));
+        }
+        assert!(!check_response_has_text(
+            "openai",
+            &json!({"choices":[{"message":{"content":" "}}]})
+        ));
+        assert!(!check_response_has_text(
+            "anthropic",
+            &json!({"content":[]})
+        ));
+        assert!(!check_response_has_text(
+            "google",
+            &json!({"candidates":[{}]})
+        ));
+    }
+
+    #[tokio::test]
+    async fn provider_checks_use_chat_adapters_and_safe_errors() {
+        let router = Router::new().fallback(axum::routing::post(
+            |OriginalUri(uri): OriginalUri, headers: HeaderMap, body: Bytes| async move {
+                let path = uri.path();
+                let value: Value = serde_json::from_slice(&body).unwrap();
+                if path.starts_with("/anthropic/") {
+                    assert_eq!(headers["x-api-key"], "secret");
+                    assert_eq!(value["max_tokens"], 1024);
+                    return (
+                        StatusCode::OK,
+                        json!({"content":[{"text":"Hi"}]}).to_string(),
+                    );
+                }
+                if path.starts_with("/google/") {
+                    assert!(uri.query().unwrap().contains("key=secret"));
+                    assert_eq!(value["generationConfig"]["maxOutputTokens"], 1024);
+                    return (
+                        StatusCode::OK,
+                        json!({"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}).to_string(),
+                    );
+                }
+                if path.starts_with("/azure/") {
+                    assert_eq!(headers["api-key"], "secret");
+                    assert!(path.contains("/openai/deployments/my-deployment/chat/completions"));
+                    assert_eq!(uri.query(), Some("api-version=2024-10-21"));
+                    assert_eq!(value["model"], "my-deployment");
+                    assert_eq!(value["max_completion_tokens"], 1024);
+                    assert!(value.get("max_tokens").is_none());
+                } else if [
+                    "/compatible/",
+                    "/ollama/",
+                    "/aws/",
+                    "/openrouter/",
+                    "/deepseek/",
+                ]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+                {
+                    assert_eq!(value["max_tokens"], 1024);
+                    assert!(value.get("max_completion_tokens").is_none());
+                    if path.starts_with("/deepseek/") {
+                        assert_eq!(headers["authorization"], "Bearer secret");
+                    }
+                } else {
+                    assert_eq!(headers["authorization"], "Bearer secret");
+                    assert_eq!(value["max_completion_tokens"], 1024);
+                    assert!(value.get("max_tokens").is_none());
+                }
+                assert_eq!(value["messages"][0]["content"], "Hi");
+                if path.starts_with("/denied/") {
+                    return (StatusCode::UNAUTHORIZED, "secret raw error".into());
+                }
+                if path.starts_with("/invalid/") {
+                    return (StatusCode::OK, "invalid".into());
+                }
+                if path.starts_with("/unexpected/") {
+                    return (StatusCode::OK, "{}".into());
+                }
+                if path.starts_with("/large/") {
+                    return (StatusCode::OK, "x".repeat(1_048_577));
+                }
+                if path.starts_with("/slow/") {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                (
+                    StatusCode::OK,
+                    json!({"choices":[{"message":{"role":"assistant","content":"Hi"}}]})
+                        .to_string(),
+                )
+            },
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::new();
+        for kind in [
+            "openai",
+            "anthropic",
+            "google",
+            "azure",
+            "compatible",
+            "ollama",
+            "aws",
+            "openrouter",
+            "deepseek",
+        ] {
+            let mut p = provider(kind);
+            p.base_url = format!("http://{address}/{kind}");
+            if kind == "azure" {
+                p.default_model = "my-deployment".into();
+            }
+            assert_eq!(
+                check_provider(
+                    &client,
+                    &p,
+                    if kind == "compatible" || kind == "ollama" {
+                        ""
+                    } else {
+                        "secret"
+                    }
+                )
+                .await,
+                Ok(())
+            );
+        }
+        let mut p = provider("openai");
+        assert!(check_provider(&client, &p, "")
+            .await
+            .unwrap_err()
+            .1
+            .contains("API key"));
+        for (path, expected) in [
+            ("denied", "Authentication"),
+            ("invalid", "invalid"),
+            ("unexpected", "no verifiable text"),
+            ("large", "too large"),
+        ] {
+            p.base_url = format!("http://{address}/{path}");
+            let error = check_provider(&client, &p, "secret").await.unwrap_err();
+            assert!(error.1.contains(expected));
+            assert!(!error.1.contains("secret"));
+            assert_eq!(error.0, if path == "denied" { Some(401) } else { None });
+        }
+        p.base_url = format!("http://{address}/slow");
+        let short = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(10))
+            .build()
+            .unwrap();
+        assert!(check_provider(&short, &p, "secret")
+            .await
+            .unwrap_err()
+            .1
+            .contains("timed out"));
+        task.abort();
+        assert!(check_provider(&short, &p, "secret")
+            .await
+            .unwrap_err()
+            .1
+            .contains("connect"));
+        for code in [400, 422, 401, 403, 404, 429, 500, 503, 301] {
+            assert!(!check_http_error(code).is_empty());
         }
     }
 

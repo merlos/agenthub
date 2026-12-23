@@ -4,7 +4,9 @@ mod conversation_log;
 mod db;
 mod model;
 mod model_catalog;
+mod provider_check_log;
 mod provider_stats;
+mod provider_status;
 mod proxy;
 mod storage;
 mod terminal_log;
@@ -25,6 +27,7 @@ struct AppState {
     data_directory: std::path::PathBuf,
     config: config::Config,
     settings_lock: std::sync::Mutex<()>,
+    provider_statuses: provider_status::ProviderStatuses,
     _instance_lock: std::fs::File,
 }
 
@@ -59,6 +62,7 @@ fn initialize(terminal_log: bool) -> anyhow::Result<AppState> {
         data_directory,
         config,
         settings_lock: std::sync::Mutex::new(()),
+        provider_statuses: provider_status::ProviderStatuses::default(),
         _instance_lock: instance_lock,
     })
 }
@@ -104,6 +108,8 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
     } else {
         provider.id
     };
+    // A key update can succeed even if saving the database row later fails.
+    state.provider_statuses.invalidate(&id);
     if let Some(key) = provider.api_key.filter(|key| !key.is_empty()) {
         keyring::Entry::new("agenthub", &id)
             .map_err(safe_error)?
@@ -122,6 +128,7 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
     };
     state.db.save_provider(&row).map_err(safe_error)?;
     state.proxy.catalog.invalidate(&id);
+    state.provider_statuses.invalidate(&id);
     let mut saved = state
         .db
         .provider(&id)
@@ -177,6 +184,54 @@ async fn list_provider_models(
         .await
 }
 
+#[tauri::command]
+fn list_provider_statuses(state: State<AppState>) -> Vec<provider_status::ProviderStatus> {
+    state.provider_statuses.list()
+}
+
+#[tauri::command]
+async fn check_provider_status(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<provider_status::ProviderStatus> {
+    let generation = state
+        .provider_statuses
+        .begin(&id)
+        .ok_or_else(|| "A check is already running for this provider".to_string())?;
+    let started = std::time::Instant::now();
+    let result = match state.db.provider(&id) {
+        Ok(Some(provider)) => {
+            let key = provider_secret(&id).unwrap_or_default();
+            let result = match reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+            {
+                Ok(client) => proxy::check_provider(&client, &provider, &key).await,
+                Err(_) => Err((None, "Could not initialize the provider connection.")),
+            };
+            if let Err((http_status, detail)) = &result {
+                if let Err(error) = provider_check_log::log_failure(
+                    &state.data_directory,
+                    &provider,
+                    *http_status,
+                    detail,
+                    started,
+                ) {
+                    eprintln!("Could not write provider check diagnostic: {error}");
+                }
+            }
+            result
+        }
+        Ok(None) => Err((None, "The provider no longer exists.")),
+        Err(_) => Err((None, "Could not load the provider configuration.")),
+    };
+    state
+        .provider_statuses
+        .finish(&id, generation, result)
+        .ok_or_else(|| "The provider changed while the check was running. Check again.".to_string())
+}
+
 fn provider_secret(id: &str) -> Option<String> {
     keyring::Entry::new("agenthub", id)
         .ok()
@@ -187,6 +242,7 @@ fn provider_secret(id: &str) -> Option<String> {
 fn delete_provider(state: State<AppState>, id: String) -> Result<()> {
     state.db.delete_provider(&id).map_err(safe_error)?;
     state.proxy.catalog.invalidate(&id);
+    state.provider_statuses.invalidate(&id);
     if let Ok(entry) = keyring::Entry::new("agenthub", &id) {
         let _ = entry.delete_credential();
     }
@@ -559,6 +615,8 @@ pub fn run() {
             list_providers,
             save_provider,
             list_provider_models,
+            list_provider_statuses,
+            check_provider_status,
             delete_provider,
             set_default_provider,
             list_applications,
@@ -606,6 +664,7 @@ mod tests {
             data_directory: data_directory.clone(),
             config,
             settings_lock: std::sync::Mutex::new(()),
+            provider_statuses: provider_status::ProviderStatuses::default(),
             _instance_lock: tempfile::tempfile().unwrap(),
         };
         let snapshot = settings_snapshot(&state).unwrap();
@@ -619,6 +678,8 @@ mod tests {
         );
         assert_eq!(snapshot.saved.conversation_max_file_mb, 500);
         assert_eq!(snapshot.active.conversation_max_file_mb, 500);
+        assert!(snapshot.saved.auto_check_availability);
+        assert!(snapshot.active.auto_check_availability);
     }
 
     #[test]

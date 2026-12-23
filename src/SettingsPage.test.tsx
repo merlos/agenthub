@@ -5,7 +5,7 @@ import SettingsPage from "./SettingsPage";
 import { api } from "./api";
 
 vi.mock("./api", () => ({ api: { settings: vi.fn(), saveSettings: vi.fn(), chooseDirectory: vi.fn() } }));
-const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
+const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
 const snapshot = { configPath: "/config.toml", defaultConversationLogPath: "/default", statisticsDirectory: "/data/agenthub", saved: values, active: values, revision: "one" };
 
 describe("settings", () => {
@@ -24,6 +24,8 @@ describe("settings", () => {
     expect(screen.getByLabelText("Log rotation size")).toHaveValue(500);
     expect(screen.getByRole("heading", { name: "Statistics data retention", level: 3 })).toBeInTheDocument();
     expect(screen.getByLabelText("Provider request timeout")).toHaveAccessibleDescription(/seconds.*Local models/);
+    expect(screen.getByLabelText("Auto check availability")).toBeChecked();
+    expect(screen.getByRole("heading", { name: "Server" }).parentElement).toContainElement(screen.getByLabelText("Auto check availability"));
     expect(screen.getByLabelText("How many days should conversation logs be kept?")).toHaveAccessibleDescription(/days.*0 means unlimited/);
     expect(screen.getByLabelText("How many days should statistics be kept?")).toHaveAccessibleDescription(/days.*0 means unlimited/);
     expect(screen.getByLabelText("Log rotation size")).toHaveAccessibleDescription(/MB.*Starts a new log file/);
@@ -37,8 +39,9 @@ describe("settings", () => {
     expect(screen.getByLabelText("Provider request timeout")).toHaveValue(1800);
     await user.clear(screen.getByLabelText("Provider request timeout"));
     await user.type(screen.getByLabelText("Provider request timeout"), "3600");
+    await user.click(screen.getByLabelText("Auto check availability"));
     await user.click(screen.getByText("Save settings"));
-    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith("one", expect.objectContaining({ requestTimeoutSeconds: 3600 })));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith("one", expect.objectContaining({ requestTimeoutSeconds: 3600, autoCheckAvailability: false })));
     expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
     expect(screen.getByText("Currently active settings")).toBeInTheDocument();
   });
@@ -56,10 +59,10 @@ describe("settings", () => {
   });
   it("edits remaining fields and warns before reducing retention", async () => {
     const user = userEvent.setup(); const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const active = { ...values, logConversations: true, conversationLogDirectory: "/old", conversationRetentionDays: 0, requestMetadataDays: 90 };
+    const active = { ...values, logConversations: true, autoCheckAvailability: false, conversationLogDirectory: "/old", conversationRetentionDays: 0, requestMetadataDays: 90 };
     vi.mocked(api.settings).mockResolvedValue({ ...snapshot, active });
     render(<SettingsPage/>);
-    expect(await screen.findByText(/Conversation logging is currently enabled/)).toBeInTheDocument();
+    expect(await screen.findByText((_, element) => element?.classList.contains("instruction") ?? false)).toHaveTextContent(/Automatic provider checks are currently disabled; conversation logging is enabled/);
     expect(screen.getByText("/old")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Last automatic port"), { target: { value: "44000" } });
     fireEvent.change(screen.getByLabelText("Conversation log directory"), { target: { value: "/manual" } });

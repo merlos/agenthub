@@ -9,7 +9,7 @@ Agenthub creates `~/.config/agenthub/config.toml` on Linux. macOS and Windows us
 
 Settings preserves comments and unrelated configuration. If it detects an external change, reload the file before saving. Saves use atomic replacement, but cannot eliminate a race with a non-cooperating text editor. Symlinked config files must be edited manually.
 
-<DocScreenshot name="settings" alt="Settings page showing configuration and privacy options" caption="Settings explains each option and shows the configuration file location. The demo path is not your installed application's path." />
+<DocScreenshot name="settings" alt="Settings page showing server, configuration, and privacy options" caption="Settings explains each option and shows the configuration file location. The demo path is not your installed application's path." />
 
 ```toml
 [server]
@@ -17,6 +17,7 @@ bind = "127.0.0.1"
 port_start = 43100
 port_end = 43999
 request_timeout_seconds = 1800
+auto_check_availability = true
 
 [privacy]
 log_conversations = false
@@ -31,7 +32,7 @@ request_metadata_days = 0
 
 ## Server
 
-The bind address must remain loopback and is not editable in Settings. The port range controls automatic allocation for new application endpoints; existing ports do not change. Ports must be between 1 and 65535, with the first no greater than the last. Request timeout applies while waiting for upstream providers and must be 1–31,536,000 seconds. Local models generally need longer timeouts, especially when loading a model or running on slower hardware.
+The bind address must remain loopback and is not editable in Settings. The port range controls automatic allocation for new application endpoints; existing ports do not change. Ports must be between 1 and 65535, with the first no greater than the last. Request timeout applies while waiting for upstream providers and must be 1–31,536,000 seconds. Local models generally need longer timeouts, especially when loading a model or running on slower hardware. **Auto check availability** checks saved providers the first time you visit Providers each session and after provider settings are saved. Checks may consume tokens or incur charges. Toggle it off to disable automatic checks; manual refresh remains available. Changes take effect after restart.
 
 ## Privacy
 
