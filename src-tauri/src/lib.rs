@@ -7,6 +7,7 @@ mod model_catalog;
 mod provider_stats;
 mod proxy;
 mod storage;
+mod terminal_log;
 
 use db::Database;
 use model::*;
@@ -24,6 +25,42 @@ struct AppState {
     data_directory: std::path::PathBuf,
     config: config::Config,
     settings_lock: std::sync::Mutex<()>,
+    _instance_lock: std::fs::File,
+}
+
+fn initialize(terminal_log: bool) -> anyhow::Result<AppState> {
+    let directory = config::config_dir();
+    let data_directory = storage::data_dir()?;
+    storage::create_data_dir(&data_directory)?;
+    let instance_lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_directory.join("agenthub.lock"))?;
+    instance_lock.try_lock().map_err(|error| anyhow::anyhow!("Could not acquire the Agenthub instance lock (another instance may be running): {error}"))?;
+    let config_path = directory.join("config.toml");
+    let config = config::load(&config_path)?;
+    storage::prepare(
+        &directory,
+        &data_directory,
+        config.privacy.conversation_log_directory.is_none(),
+    )?;
+    let db = Arc::new(Database::open(&data_directory.join("agenthub.db"))?);
+    let proxy = Arc::new(ProxyManager::with_terminal_log(
+        db.clone(),
+        config.clone(),
+        &data_directory,
+        terminal_log,
+    ));
+    Ok(AppState {
+        db,
+        proxy,
+        config_path,
+        data_directory,
+        config,
+        settings_lock: std::sync::Mutex::new(()),
+        _instance_lock: instance_lock,
+    })
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -460,38 +497,61 @@ fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+pub fn run_headless() -> anyhow::Result<()> {
+    let state = initialize(true)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let applications = state.proxy.start_all().await?;
+        if applications.is_empty() {
+            anyhow::bail!("No enabled applications. Configure and enable an application in the desktop app first.");
+        }
+        for app in applications {
+            let bind = if state.config.server.bind.contains(':') {
+                format!("[{}]", state.config.server.bind)
+            } else {
+                state.config.server.bind.clone()
+            };
+            println!("Listening: {} on {}:{}", terminal_log::clean(&app.name), bind, app.port);
+        }
+        println!("Agenthub is running headless. Press Ctrl+C to stop.");
+        shutdown_signal().await?;
+        println!("Stopping Agenthub...");
+        if tokio::time::timeout(std::time::Duration::from_secs(10), state.proxy.stop_all()).await.is_err() {
+            eprintln!("Shutdown timed out; active requests will be interrupted.");
+        }
+        Ok(())
+    })
+}
+
+async fn shutdown_signal() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = terminate.recv() => (),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let directory = config::config_dir();
-            std::fs::create_dir_all(&directory)?;
-            let config_path = directory.join("config.toml");
-            let config = config::load(&config_path)?;
-            let data_directory = storage::data_dir()?;
-            storage::prepare(
-                &directory,
-                &data_directory,
-                config.privacy.conversation_log_directory.is_none(),
-            )?;
-            let database = Arc::new(Database::open(&data_directory.join("agenthub.db"))?);
-            let proxy = Arc::new(ProxyManager::new(
-                database.clone(),
-                config.clone(),
-                &data_directory,
-            ));
-            let startup = proxy.clone();
+            let state = initialize(false)?;
+            let startup = state.proxy.clone();
             tauri::async_runtime::spawn(async move {
-                startup.start_all().await;
+                if let Err(error) = startup.start_all_best_effort().await {
+                    eprintln!("Agenthub startup failed: {error}");
+                }
             });
-            app.manage(AppState {
-                db: database,
-                proxy,
-                config_path,
-                data_directory,
-                config,
-                settings_lock: std::sync::Mutex::new(()),
-            });
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -546,6 +606,7 @@ mod tests {
             data_directory: data_directory.clone(),
             config,
             settings_lock: std::sync::Mutex::new(()),
+            _instance_lock: tempfile::tempfile().unwrap(),
         };
         let snapshot = settings_snapshot(&state).unwrap();
         assert_eq!(

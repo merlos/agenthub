@@ -15,5 +15,6 @@ description: Current capability boundaries and expected behavior.
 - Catalog checks do not guarantee inference access or endpoint capabilities. Cached catalogs may be up to five minutes old; manual refresh bypasses the cache.
 - Aggregate model discovery fails if any required catalog is unavailable; partial model lists and automatic fallback are not supported.
 - Configuration file changes require an application restart.
+- Headless mode runs an existing desktop configuration; it does not provide setup or management commands. OS keyring access is still required for providers with credentials.
 
 Capability errors are returned explicitly rather than sending a known-invalid upstream request.

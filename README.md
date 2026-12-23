@@ -7,6 +7,13 @@ OpenAI-compatible endpoints while keeping provider credentials in one place.
 
 ![Agenthub demo showing the overview, applications, providers, statistics, request logs, and settings](docs/assets/agenthub-demo.gif)
 
+## Run headless
+
+After configuring and enabling an application in the desktop app, quit the app
+and run `agenthub --headless` as the same user. The gateway runs in the foreground
+and prints request metadata; press Ctrl+C to stop it. Provider credentials still
+require access to the user's OS keyring. See the [headless guide](https://merlos.github.io/agenthub/docs/reference/headless/) for limitations and service considerations.
+
 ## Development
 
 Requirements: a supported Node.js release (22.12+, 24, or 26+), Rust stable, and the [Tauri 2 system

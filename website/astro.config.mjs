@@ -42,6 +42,7 @@ export default defineConfig({
           label: "Reference",
           items: [
             { label: "API endpoints", slug: "docs/reference/endpoints" },
+            { label: "Headless mode", slug: "docs/reference/headless" },
             { label: "Configuration", slug: "docs/reference/configuration" },
             { label: "Privacy and storage", slug: "docs/reference/privacy-and-storage" },
             { label: "Build from source", slug: "docs/reference/build-from-source" },

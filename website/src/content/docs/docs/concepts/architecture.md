@@ -3,7 +3,7 @@ title: Architecture
 description: Understand Agenthub's local gateway and request flow.
 ---
 
-Agenthub is a Tauri desktop application with a React interface and a Rust gateway. Each application connection owns an authenticated loopback listener. The Rust service selects a provider, enforces model policy, adapts requests when necessary, and records operational metadata.
+Agenthub is a Tauri desktop application with a React interface and a Rust gateway. The gateway can also run without the interface using an existing configuration; see [headless mode](/agenthub/docs/reference/headless/). Each application connection owns an authenticated loopback listener. The Rust service selects a provider, enforces model policy, adapts requests when necessary, and records operational metadata.
 
 ## Request lifecycle
 

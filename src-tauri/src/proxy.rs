@@ -4,13 +4,15 @@ use crate::{
     db::Database,
     model::{Application, ApplicationProvider, ModelAccess, Provider, RequestRecord},
     model_catalog::ModelCatalog,
+    terminal_log::RequestTrace,
 };
 use axum::{
     body::{Body, Bytes},
-    extract::{OriginalUri, State},
+    extract::{OriginalUri, Request, State},
     http::{HeaderMap, Method, StatusCode},
+    middleware::{self, Next},
     response::Response,
-    Router,
+    Extension, Router,
 };
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -29,6 +31,7 @@ struct HandlerState {
     client: reqwest::Client,
     conversations: ConversationLogger,
     catalog: Arc<ModelCatalog>,
+    trace: Option<Arc<RequestTrace>>,
 }
 
 pub(crate) fn parse_provider_models(body: &Value) -> Vec<String> {
@@ -358,47 +361,94 @@ pub struct ProxyManager {
     config: Config,
     data_directory: std::path::PathBuf,
     servers: Mutex<HashMap<String, ServerHandle>>,
+    terminal_log: bool,
     pub catalog: Arc<ModelCatalog>,
 }
 
 struct ServerHandle {
     token: CancellationToken,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl ProxyManager {
+    #[cfg(test)]
     pub fn new(db: Arc<Database>, config: Config, data_directory: &Path) -> Self {
+        Self::with_terminal_log(db, config, data_directory, false)
+    }
+
+    pub fn with_terminal_log(
+        db: Arc<Database>,
+        config: Config,
+        data_directory: &Path,
+        terminal_log: bool,
+    ) -> Self {
         Self {
             db,
             config,
             data_directory: data_directory.to_path_buf(),
             servers: Mutex::new(HashMap::new()),
+            terminal_log,
             catalog: Arc::new(ModelCatalog::default()),
         }
     }
 
-    pub async fn start_all(&self) {
-        let _ = self
-            .db
-            .prune_requests(self.config.retention.request_metadata_days);
+    pub async fn start_all_best_effort(&self) -> anyhow::Result<()> {
+        self.db
+            .prune_requests(self.config.retention.request_metadata_days)?;
         for application in self
             .db
-            .applications()
-            .unwrap_or_default()
+            .applications()?
             .into_iter()
-            .filter(|application| application.enabled)
+            .filter(|app| app.enabled)
         {
-            let _ = self.start(application).await;
+            if let Err(error) = self.start(application.clone()).await {
+                eprintln!(
+                    "Could not start endpoint on port {}: {}",
+                    application.port, error
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn start_all(&self) -> anyhow::Result<Vec<Application>> {
+        self.db
+            .prune_requests(self.config.retention.request_metadata_days)?;
+        let applications: Vec<_> = self
+            .db
+            .applications()?
+            .into_iter()
+            .filter(|app| app.enabled)
+            .collect();
+        for application in &applications {
+            if let Err(error) = self.start(application.clone()).await {
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), self.stop_all()).await;
+                anyhow::bail!(
+                    "Could not start endpoint on port {}: {}",
+                    application.port,
+                    error
+                );
+            }
+        }
+        Ok(applications)
+    }
+
+    pub async fn stop_all(&self) {
+        let servers = std::mem::take(&mut *self.servers.lock().unwrap());
+        for server in servers.values() {
+            server.token.cancel();
+        }
+        for server in servers.into_values() {
+            let _ = server.task.await;
         }
     }
 
     pub async fn start(&self, application: Application) -> anyhow::Result<()> {
         self.stop(&application.id).await;
-        let listener = tokio::net::TcpListener::bind(format!(
-            "{}:{}",
-            self.config.server.bind, application.port
-        ))
-        .await?;
+        let listener =
+            tokio::net::TcpListener::bind((self.config.server.bind.as_str(), application.port))
+                .await?;
         let token = CancellationToken::new();
         let state = HandlerState {
             app_id: application.id.clone(),
@@ -410,10 +460,16 @@ impl ProxyManager {
                 .build()?,
             conversations: ConversationLogger::new(&self.config.privacy, &self.data_directory),
             catalog: self.catalog.clone(),
+            trace: None,
         };
-        let router = Router::new().fallback(forward).with_state(state);
+        let router = Router::new().fallback(forward).with_state(state.clone());
+        let router = if self.terminal_log {
+            router.layer(middleware::from_fn_with_state(state, trace_request))
+        } else {
+            router
+        };
         let shutdown = token.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router)
                 .with_graceful_shutdown(shutdown.cancelled_owned())
                 .await;
@@ -453,23 +509,74 @@ impl ProxyManager {
     }
 }
 
-async fn forward(
+async fn trace_request(
     State(state): State<HandlerState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let app = state
+        .db
+        .application(&state.app_id)
+        .ok()
+        .flatten()
+        .map(|app| app.name)
+        .unwrap_or_else(|| "Unknown application".into());
+    // Never print arbitrary paths or query strings supplied by a client.
+    let path = if endpoint(request.uri().path()).is_some() {
+        request.uri().path()
+    } else {
+        "<unsupported>"
+    };
+    let method = match *request.method() {
+        Method::GET => "GET",
+        Method::POST => "POST",
+        _ => "OTHER",
+    };
+    let trace = RequestTrace::start(&app, method, path);
+    request.extensions_mut().insert(trace.clone());
+    let response = next.run(request).await;
+    trace.status(response.status().as_u16());
+    let (parts, body) = response.into_parts();
+    let stream = async_stream::stream! {
+        let mut body = body.into_data_stream();
+        while let Some(item) = body.next().await {
+            if item.is_err() {
+                trace.error("response_stream_error");
+                trace.finish();
+                yield item;
+                return;
+            }
+            yield item;
+        }
+        trace.finish();
+    };
+    Response::from_parts(parts, Body::from_stream(stream))
+}
+
+async fn forward(
+    State(mut state): State<HandlerState>,
+    trace: Option<Extension<Arc<RequestTrace>>>,
     OriginalUri(uri): OriginalUri,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    state.trace = trace.map(|Extension(trace)| trace);
     let path = uri
         .path_and_query()
         .map(|value| value.as_str())
         .unwrap_or(uri.path());
     match forward_inner(&state, path, method, headers, &body).await {
         Ok(response) => response,
-        Err(error) => json_response(
-            error.status,
-            json!({"error":{"message":error.message,"type":error.kind}}),
-        ),
+        Err(error) => {
+            if let Some(trace) = &state.trace {
+                trace.error(error.kind);
+            }
+            json_response(
+                error.status,
+                json!({"error":{"message":error.message,"type":error.kind}}),
+            )
+        }
     }
 }
 
@@ -670,6 +777,9 @@ async fn forward_inner(
             "provider_unavailable",
         )
     })?;
+    if let Some(trace) = &state.trace {
+        trace.route(Some(&provider.name), "");
+    }
     let key = provider_secret(&provider.id).unwrap_or_default();
     if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
         record(
@@ -791,6 +901,9 @@ async fn forward_inner(
             "model_not_allowed",
         ));
     }
+    if let Some(trace) = &state.trace {
+        trace.route(Some(&provider.name), &model);
+    }
     let wants_stream = original_json.get("stream").and_then(Value::as_bool) == Some(true);
     let adapted = adapt_request(&provider, path, &model, &key, &original_json, &request_body)?;
     if wants_stream && adapted.translated {
@@ -869,6 +982,17 @@ async fn forward_inner(
     })?;
     let response_body = adapt_response(&provider, path, status.as_u16(), &bytes);
     let (tokens_in, tokens_out) = usage(&response_body);
+    if let Some(trace) = &state.trace {
+        if let Some(counts) = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|value| token_counts(&value))
+        {
+            trace.usage(counts);
+        }
+        if status.as_u16() >= 400 {
+            trace.error("upstream_error");
+        }
+    }
     let error_type = (status.as_u16() >= 400).then_some("upstream_error");
     record(
         state,
@@ -1087,6 +1211,7 @@ fn streaming_response(
     let status = upstream.status();
     let db = state.db.clone();
     let conversations = state.conversations.clone();
+    let trace = state.trace.clone();
     let capture_response = conversations.enabled();
     let public_model = if model.is_empty() {
         String::new()
@@ -1103,6 +1228,10 @@ fn streaming_response(
                 Ok(chunk) => chunk,
                 Err(error) => {
                     let (tokens_in, tokens_out) = stream_usage.finish();
+                    if let Some(trace) = &trace {
+                        trace.usage((stream_usage.tokens_in, stream_usage.tokens_out));
+                        trace.error("upstream_response_error");
+                    }
                     let _ = db.record(&RequestRecord {
                         application_id: &application.id,
                         provider_id: Some(&provider.id),
@@ -1124,12 +1253,17 @@ fn streaming_response(
             };
             response_bytes += chunk.len() as u64;
             stream_usage.feed(&chunk);
+            if let Some(trace) = &trace { trace.usage((stream_usage.tokens_in, stream_usage.tokens_out)); }
             if capture_response {
                 captured.extend_from_slice(&chunk);
             }
             yield Ok::<Bytes, std::io::Error>(chunk);
         }
         let (tokens_in, tokens_out) = stream_usage.finish();
+        if let Some(trace) = &trace {
+            trace.usage((stream_usage.tokens_in, stream_usage.tokens_out));
+            if status.as_u16() >= 400 { trace.error("upstream_error"); }
+        }
         let _ = db.record(&RequestRecord {
             application_id: &application.id,
             provider_id: Some(&provider.id),
@@ -1587,6 +1721,7 @@ mod tests {
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),
+            trace: None,
         };
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "Bearer secret".parse().unwrap());
@@ -1946,6 +2081,7 @@ mod tests {
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),
+            trace: None,
         };
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "Bearer secret".parse().unwrap());
@@ -2287,6 +2423,35 @@ mod tests {
             (6, 8)
         );
         assert_eq!(usage(b"not json"), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn starts_an_ipv6_loopback_listener_when_available() {
+        let Ok(probe) = tokio::net::TcpListener::bind(("::1", 0)).await else {
+            return;
+        };
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let directory = tempfile::tempdir().unwrap();
+        let database = Arc::new(Database::open(&directory.path().join("gateway.db")).unwrap());
+        let application = Application {
+            id: "ipv6".into(),
+            name: "IPv6".into(),
+            port,
+            api_key: "secret".into(),
+            provider_id: None,
+            enabled: true,
+            model_access: ModelAccess::DefaultOnly,
+            allowed_models: vec![],
+            providers: vec![],
+        };
+        database.save_application(&application).unwrap();
+        let mut config = Config::default();
+        config.server.bind = "::1".into();
+        let manager = ProxyManager::new(database, config, directory.path());
+        manager.start(application).await.unwrap();
+        assert!(tokio::net::TcpStream::connect(("::1", port)).await.is_ok());
+        manager.stop_all().await;
     }
 
     #[tokio::test]

@@ -12,9 +12,7 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
         .join(".agenthub"))
 }
 
-/// Copies legacy data without deleting or overwriting anything. The database is
-/// snapshotted through SQLite so committed WAL transactions are included.
-pub fn prepare(config_dir: &Path, data_dir: &Path, use_default_logs: bool) -> anyhow::Result<()> {
+pub fn create_data_dir(data_dir: &Path) -> anyhow::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -23,6 +21,13 @@ pub fn prepare(config_dir: &Path, data_dir: &Path, use_default_logs: bool) -> an
         builder.mode(0o700);
     }
     builder.create(data_dir)?;
+    Ok(())
+}
+
+/// Copies legacy data without deleting or overwriting anything. The database is
+/// snapshotted through SQLite so committed WAL transactions are included.
+pub fn prepare(config_dir: &Path, data_dir: &Path, use_default_logs: bool) -> anyhow::Result<()> {
+    create_data_dir(data_dir)?;
     let legacy_database = config_dir.join("agenthub.db");
     let database = data_dir.join("agenthub.db");
     if legacy_database.exists() && !database.exists() {

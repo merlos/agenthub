@@ -27,6 +27,35 @@ alter the application UI or regular screenshot captures.
 The installed application version appears at the bottom of the sidebar. Run
 `agenthub --version` to print the version without starting the desktop app.
 
+## Headless operation
+
+`agenthub --headless` runs the existing gateway configuration in the foreground
+without starting the desktop or requiring a display. First configure and enable
+at least one application in the desktop app, then quit it and run the command
+as the same OS user. Provider secrets remain in the OS keyring; a headless
+session or service must have access to that user's unlocked keyring. No CLI
+for setup or management is provided. Changes require restarting the process.
+
+Only one current-version desktop or headless instance can hold the data-directory
+instance lock. Quit older versions too; they do not participate in this lock.
+Headless startup exits nonzero if there are no enabled applications or any enabled
+listener fails to start; already-started listeners are closed. Enabled endpoints
+are listed without keys. Ctrl+C and Unix SIGTERM initiate graceful shutdown, with
+up to 10 seconds for in-flight requests before they are interrupted. The normal
+packaged binary may still require installed desktop libraries even without a display.
+
+Headless stdout reports request start and completion with a request ID, local time
+and UTC offset, application, method and recognized endpoint, provider/model when
+known, HTTP status, safe error category, token counts, elapsed time and output
+tokens per elapsed second. Streaming completions are reported after the stream
+ends; disconnections and stream errors are identified. Unknown usage is `—`;
+throughput includes waiting and network time. The terminal events omit credentials,
+headers, request and response bodies, arbitrary paths and query strings. Terminal
+control characters are stripped from displayed names. ANSI colors are used only
+on interactive terminals except when `NO_COLOR` is set or `TERM=dumb`. Redirected
+output is plain text and may still contain sensitive operational metadata. Terminal
+output is separate from the opt-in conversation logs and SQLite statistics.
+
 ## Packaging
 
 Agenthub is licensed under `GPL-3.0-or-later`. The root `LICENSE` contains the
