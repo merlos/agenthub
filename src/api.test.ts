@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn().mockResolvedValue("/chosen") }));
 
 describe("api", () => {
   beforeEach(() => invoke.mockReset().mockResolvedValue(undefined));
@@ -24,5 +25,9 @@ describe("api", () => {
     expect(await selectApi(true, "?demoScenario=onboarding").providers()).toEqual([]);
     await api.providerModels(provider, true);
     expect(invoke).toHaveBeenCalledWith("list_provider_models", { provider, refresh: true });
+    const settings = { portStart: 1, portEnd: 2, requestTimeoutSeconds: 30, logConversations: false, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 10, requestMetadataDays: 0 };
+    await api.saveSettings("rev", settings);
+    expect(invoke).toHaveBeenCalledWith("save_settings", { revision: "rev", settings });
+    expect(await api.chooseDirectory()).toBe("/chosen");
   });
 });

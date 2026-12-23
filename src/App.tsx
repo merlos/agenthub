@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Activity, AppWindow, BarChart3, Box, Check, Copy, KeyRound, Plus, Power, RefreshCw, Search, Server, Settings as SettingsIcon, ShieldCheck, Trash2, X } from "lucide-react";
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { api } from "./api";
-import type { Application, DashboardStats, Provider, ProviderKind, ProviderUsage, Settings } from "./types";
+import type { Application, DashboardStats, Provider, ProviderKind, ProviderUsage } from "./types";
+import SettingsPage from "./SettingsPage";
 import ApplicationDialog, { type ConnectionInput } from "./ApplicationDialog";
 import { connectionModelIds, connectionProviders, suggestedPrefix } from "./providerModels";
 import ProviderStatsPage from "./ProviderStatsPage";
@@ -148,12 +149,6 @@ function Logs() {
   const query = filter.trim().toLocaleLowerCase();
   const rows = stats?.recent.filter(row => !query || [formatDate(row.createdAt), row.application, row.provider, row.model, row.publicModel, row.endpoint, row.modality, row.status, row.tokensIn, row.tokensOut, row.accumulatedTokensIn, row.accumulatedTokensOut, row.errorType ?? ""].some(value => String(value).toLocaleLowerCase().includes(query))) ?? [];
   return <><Header title="Request logs" subtitle="Metadata for requests passing through agenthub" action={<button className="secondary" aria-pressed={autoRefresh} onClick={() => setAutoRefresh(!autoRefresh)}><RefreshCw/>{autoRefresh ? "Disable auto-refresh" : "Enable auto-refresh"}</button>}/><ErrorBox message={error}/><section className="panel"><div className="log-tools"><Search aria-hidden="true"/><label><span className="sr-only">Filter requests</span><input type="search" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter requests…"/></label></div>{rows.length ? <RequestTable rows={rows} showAccumulated/> : stats?.recent.length ? <Empty icon={Search} title="No matching requests" text="Try a different filter."/> : <Empty icon={Activity} title="No request metadata" text="Status, latency, token usage, and model information will appear here."/>}</section></>;
-}
-
-function SettingsPage() {
-  const [settings, setSettings] = useState<Settings>();
-  useEffect(() => { void api.settings().then(setSettings); }, []);
-  return <><Header title="Settings" subtitle="Agenthub is configured with a local TOML file"/><section className="settings-card"><h2>Configuration file</h2><p>Edit this file and restart agenthub to change advanced settings.</p><code>{settings?.configPath ?? "Loading…"}</code><h3>Conversation logging</h3><div className="notice"><ShieldCheck/><div><b>{settings?.logConversations ? "Enabled" : "Disabled by default"}</b><p>When enabled, prompts and responses may contain sensitive information and are written as local JSONL files. Set <code>log_conversations = true</code> under <code>[privacy]</code> only if you understand this risk.</p>{settings?.logConversations && <p>Location: <code>{settings.conversationLogPath}</code> · retention: {settings.conversationRetentionDays || "unlimited"} days</p>}</div></div><h3>Metadata retention</h3><p>{settings?.requestMetadataDays ? `${settings.requestMetadataDays} days` : "Unlimited"}</p></section></>;
 }
 
 function RequestTable({ rows, showAccumulated = false }: { rows: NonNullable<DashboardStats>["recent"]; showAccumulated?: boolean }) { return <div className="table-wrap"><table><thead><tr><th>Date</th><th>Application</th><th>Provider / model</th><th>Endpoint</th><th>Status</th><th>Tokens (in/out)</th>{showAccumulated && <th>Accumulated (in/out)</th>}<th>Duration</th></tr></thead><tbody>{rows.map(r => <tr key={r.id}><td>{formatDate(r.createdAt)}</td><td>{r.application}</td><td><b>{r.provider}</b><small title={`Upstream model: ${r.model}`}>{r.publicModel || r.model}</small></td><td><b>{r.modality || "unknown"}</b><small>{r.endpoint || "—"}</small></td><td><span className={r.status < 400 ? "status good" : "status warn"} title={r.errorType ?? undefined}>{r.status}</span></td><td>{number(r.tokensIn)} / {number(r.tokensOut)}</td>{showAccumulated && <td>{number(r.accumulatedTokensIn)} / {number(r.accumulatedTokensOut)}</td>}<td>{formatDuration(r.durationMs)}</td></tr>)}</tbody></table></div>; }

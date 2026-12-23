@@ -35,13 +35,13 @@ enum EncodedBody<'a> {
 }
 
 impl ConversationLogger {
-    pub fn new(privacy: &Privacy, config_directory: &Path) -> Self {
+    pub fn new(privacy: &Privacy, data_directory: &Path) -> Self {
         Self {
             enabled: privacy.log_conversations,
             directory: privacy
                 .conversation_log_directory
                 .clone()
-                .unwrap_or_else(|| config_directory.join("conversations")),
+                .unwrap_or_else(|| data_directory.join("conversations")),
             retention_days: privacy.conversation_retention_days,
             max_file_bytes: privacy.conversation_max_file_mb * 1024 * 1024,
         }

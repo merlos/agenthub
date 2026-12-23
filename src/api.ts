@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings } from "./types";
+import { open } from "@tauri-apps/plugin-dialog";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings, SettingsValues } from "./types";
 import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
@@ -19,6 +20,8 @@ export interface AgenthubApi {
   providerStats(id: string): Promise<ProviderStats>;
   setProviderBillingStartDay(id: string, day: number): Promise<void>;
   settings(): Promise<Settings>;
+  saveSettings(revision: string, settings: SettingsValues): Promise<Settings>;
+  chooseDirectory(): Promise<string | null>;
 }
 
 export const tauriApi: AgenthubApi = {
@@ -38,6 +41,8 @@ export const tauriApi: AgenthubApi = {
   providerStats: (id: string) => invoke<ProviderStats>("provider_stats", { id }),
   setProviderBillingStartDay: (id: string, day: number) => invoke<void>("set_provider_billing_start_day", { id, day }),
   settings: () => invoke<Settings>("get_settings"),
+  saveSettings: (revision, settings) => invoke<Settings>("save_settings", { revision, settings }),
+  chooseDirectory: () => open({ directory: true, multiple: false, title: "Select conversation log folder" }),
 };
 
 export const selectApi = (demo: boolean, search = ""): AgenthubApi => {
