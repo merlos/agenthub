@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderUsage, Settings, SettingsValues } from "./types";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderStatus, ProviderUsage, Settings, SettingsValues } from "./types";
 import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
@@ -8,6 +8,8 @@ export interface AgenthubApi {
   providers(): Promise<Provider[]>;
   saveProvider(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }): Promise<Provider>;
   providerModels(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean): Promise<string[]>;
+  providerStatuses(): Promise<ProviderStatus[]>;
+  checkProviderStatus(id: string): Promise<ProviderStatus>;
   deleteProvider(id: string): Promise<void>;
   setDefaultProvider(id: string): Promise<void>;
   applications(): Promise<Application[]>;
@@ -29,6 +31,8 @@ export const tauriApi: AgenthubApi = {
   providers: () => invoke<Provider[]>("list_providers"),
   saveProvider: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<Provider>("save_provider", { provider }),
   providerModels: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean) => invoke<string[]>("list_provider_models", refresh === undefined ? { provider } : { provider, refresh }),
+  providerStatuses: () => invoke<ProviderStatus[]>("list_provider_statuses"),
+  checkProviderStatus: (id: string) => invoke<ProviderStatus>("check_provider_status", { id }),
   deleteProvider: (id: string) => invoke<void>("delete_provider", { id }),
   setDefaultProvider: (id: string) => invoke<void>("set_default_provider", { id }),
   applications: () => invoke<Application[]>("list_applications"),

@@ -68,10 +68,12 @@ describe("demo api", () => {
     expect(await demoApi.applicationStats("demo-opencode")).toMatchObject({ applicationName: "OpenCode", providers: [{ providerName: "OpenAI" }, { providerName: "Anthropic" }] });
     expect(await demoApi.applicationStats("demo-cursor")).toMatchObject({ applicationName: "Cursor", providers: [{ providerName: "Anthropic" }] });
     const settings = await demoApi.settings();
-    expect(settings).toMatchObject({ statisticsDirectory: "~/.agenthub-demo", saved: { logConversations: false, conversationMaxFileMb: 500, requestMetadataDays: 90 } });
-    const saved = await demoApi.saveSettings(settings.revision, { ...settings.saved, requestTimeoutSeconds: 2400 });
+    expect(settings).toMatchObject({ statisticsDirectory: "~/.agenthub-demo", saved: { logConversations: false, autoCheckAvailability: true, conversationMaxFileMb: 500, requestMetadataDays: 90 } });
+    const saved = await demoApi.saveSettings(settings.revision, { ...settings.saved, requestTimeoutSeconds: 2400, autoCheckAvailability: false });
     expect(saved.saved.requestTimeoutSeconds).toBe(2400);
     expect(saved.active.requestTimeoutSeconds).toBe(1800);
+    expect(saved.saved.autoCheckAvailability).toBe(false);
+    expect(saved.active.autoCheckAvailability).toBe(true);
     await expect(demoApi.saveSettings(settings.revision, settings.saved)).rejects.toThrow("changed outside");
     expect(await demoApi.chooseDirectory()).toBe("~/agenthub-demo-conversations");
   });
@@ -82,9 +84,13 @@ describe("demo api", () => {
     expect(created).toMatchObject({ id: "demo-provider-4", hasSecret: true });
     expect(created).not.toHaveProperty("apiKey");
     expect(await demoApi.providerModels({ ...created })).toEqual(["gpt-5-mini", "gpt-5", "text-embedding-3-small"]);
+    expect(await demoApi.checkProviderStatus(created.id)).toMatchObject({ providerId: created.id, state: "passed" });
+    expect((await demoApi.providerStatuses()).some(status => status.providerId === created.id)).toBe(true);
+    await expect(demoApi.checkProviderStatus("missing")).rejects.toThrow("no longer exists");
 
     const updated = await demoApi.saveProvider({ ...created, name: "Updated demo" });
     expect(updated.hasSecret).toBe(true);
+    expect((await demoApi.providerStatuses()).some(status => status.providerId === created.id)).toBe(false);
     expect((await demoApi.providers()).find(provider => provider.id === created.id)?.name).toBe("Updated demo");
 
     const blank: Omit<Provider, "hasSecret"> = { ...input, prefix: "blank", id: "blank-provider", name: "Blank" };

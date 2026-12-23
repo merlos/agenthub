@@ -22,6 +22,7 @@ pub struct Server {
     pub port_start: u16,
     pub port_end: u16,
     pub request_timeout_seconds: u64,
+    pub auto_check_availability: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,6 +49,7 @@ impl Default for Server {
             port_start: 43100,
             port_end: 43999,
             request_timeout_seconds: 1800,
+            auto_check_availability: true,
         }
     }
 }
@@ -76,6 +78,7 @@ pub struct SettingsValues {
     pub port_end: u16,
     pub request_timeout_seconds: u64,
     pub log_conversations: bool,
+    pub auto_check_availability: bool,
     pub conversation_log_directory: Option<PathBuf>,
     pub conversation_retention_days: u64,
     pub conversation_max_file_mb: u64,
@@ -89,6 +92,7 @@ impl From<&Config> for SettingsValues {
             port_end: config.server.port_end,
             request_timeout_seconds: config.server.request_timeout_seconds,
             log_conversations: config.privacy.log_conversations,
+            auto_check_availability: config.server.auto_check_availability,
             conversation_log_directory: config.privacy.conversation_log_directory.clone(),
             conversation_retention_days: config.privacy.conversation_retention_days,
             conversation_max_file_mb: config.privacy.conversation_max_file_mb,
@@ -202,6 +206,7 @@ pub fn save_settings(
     config.server.port_end = settings.port_end;
     config.server.request_timeout_seconds = settings.request_timeout_seconds;
     config.privacy.log_conversations = settings.log_conversations;
+    config.server.auto_check_availability = settings.auto_check_availability;
     config.privacy.conversation_log_directory = settings
         .conversation_log_directory
         .clone()
@@ -240,6 +245,14 @@ pub fn save_settings(
             "privacy",
             "log_conversations",
             value(settings.log_conversations),
+        )?;
+    }
+    if previous.auto_check_availability != settings.auto_check_availability {
+        update_item(
+            &mut doc,
+            "server",
+            "auto_check_availability",
+            value(settings.auto_check_availability),
         )?;
     }
     if previous.conversation_log_directory != config.privacy.conversation_log_directory {
@@ -372,13 +385,16 @@ mod tests {
         settings.port_end = 43299;
         settings.request_timeout_seconds = 42;
         settings.log_conversations = true;
+        settings.auto_check_availability = false;
         settings.conversation_log_directory = Some(PathBuf::from("/logs"));
         settings.conversation_retention_days = 4;
         settings.conversation_max_file_mb = 20;
         settings.request_metadata_days = 7;
         save_settings(&p, &revision, &settings).unwrap();
         assert_eq!(read_settings(&p).unwrap().0, settings);
-        assert!(fs::read_to_string(p).unwrap().contains("# kept"));
+        let saved = fs::read_to_string(p).unwrap();
+        assert!(saved.contains("# kept"));
+        assert!(saved.contains("auto_check_availability = false"));
     }
 
     #[cfg(unix)]
@@ -414,6 +430,7 @@ mod tests {
         let p = d.path().join("config.toml");
         let a = load(&p).unwrap();
         assert!(!a.privacy.log_conversations);
+        assert!(a.server.auto_check_availability);
         assert_eq!(a.privacy.conversation_max_file_mb, 500);
         assert!(p.exists());
         let b = load(&p).unwrap();
@@ -421,7 +438,9 @@ mod tests {
         assert_eq!(b.server.request_timeout_seconds, 1800);
         assert_eq!(b.privacy.conversation_max_file_mb, 500);
         fs::write(&p, "[privacy]\n").unwrap();
-        assert_eq!(load(&p).unwrap().privacy.conversation_max_file_mb, 500);
+        let privacy = load(&p).unwrap().privacy;
+        assert_eq!(privacy.conversation_max_file_mb, 500);
+        assert!(load(&p).unwrap().server.auto_check_availability);
         fs::write(&p, "[privacy]\nconversation_max_file_mb = 10\n").unwrap();
         assert_eq!(load(&p).unwrap().privacy.conversation_max_file_mb, 10);
     }
