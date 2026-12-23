@@ -151,7 +151,7 @@ platform configuration directory is used on macOS and Windows).
 
 ## Advanced configuration
 
-Agenthub creates this file on first launch. Edit it and restart Agenthub:
+Agenthub creates this file on first launch. Use Settings or edit it directly, then restart Agenthub:
 
 ```toml
 [server]
@@ -166,16 +166,28 @@ request_timeout_seconds = 1800
 log_conversations = false
 # conversation_log_directory = "/path/to/logs"
 conversation_retention_days = 30
-conversation_max_file_mb = 10
+conversation_max_file_mb = 500
 
 [retention]
 # Zero retains request metadata indefinitely.
 request_metadata_days = 0
 ```
 
-Conversation logs can contain sensitive prompts and responses. They are
-disabled by default and, when enabled, are stored as rotated JSONL files rather
-than in the Agenthub database.
+The database is stored at `~/.agenthub/agenthub.db`; default conversation logs
+are stored in `~/.agenthub/conversations/`. Conversation logs can contain
+sensitive prompts and responses. They are disabled by default and, when enabled,
+are stored as rotated JSONL files rather than in the Agenthub database. The
+rotation size defaults to 500 MB; existing explicitly configured sizes are not
+changed.
+
+When upgrading, quit all older Agenthub instances first. If the new database does
+not already exist, Agenthub copies a SQLite snapshot of the old database from the
+configuration directory. Regular `.jsonl` files from the default log directory
+are copied once without overwriting existing files; symlinks are not copied.
+Originals remain in the old location, including any sensitive logs, and are not
+subject to cleanup in the new directory. If a name already exists in the new
+folder, the old file remains only in the old folder. Check both locations before
+manually removing old data. Custom log directories stay unchanged.
 
 ## Supported endpoints
 

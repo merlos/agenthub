@@ -1,6 +1,6 @@
 import { version } from "../package.json";
 import type { AgenthubApi } from "./api";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, TokenBucket } from "./types";
+import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, RequestStat, SettingsValues, TokenBucket } from "./types";
 import { connectionProviders } from "./providerModels";
 
 const copy = <T>(value: T): T => structuredClone(value);
@@ -72,6 +72,10 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     };
   };
 
+  const activeSettings: SettingsValues = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 90 };
+  let savedSettings = copy(activeSettings);
+  let settingsRevision = 0;
+  const settingsSnapshot = () => ({ configPath: "~/.config/agenthub-demo/config.toml", defaultConversationLogPath: "~/.agenthub-demo/conversations", statisticsDirectory: "~/.agenthub-demo", active: copy(activeSettings), saved: copy(savedSettings), revision: String(settingsRevision) });
   const emptySummary = { requests: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, averageTokens: 0, averageTokensPerSecond: 0 };
   const dashboard: DashboardStats = onboarding ? {
     requests: 0, successRate: 0, tokensIn: 0, tokensOut: 0, averageDurationMs: 0, p95DurationMs: 0, providerTokens: [], daily: [], recent: [],
@@ -109,7 +113,9 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     async providerUsage() { return providers.map((provider, index) => ({ providerId: provider.id, totalTokens: onboarding ? 0 : 8_200_000 - index * 2_430_000, monthTokens: onboarding ? 0 : 1_940_000 - index * 510_000, periodStart: day(-29), periodEnd: day(0) })); },
     async providerStats(id) { return copy(buildProviderStats(id)); },
     async setProviderBillingStartDay(id, value) { billingDays[id] = value; },
-    async settings() { return { logConversations: false, configPath: "~/.config/agenthub-demo/config.toml", conversationLogPath: "~/.config/agenthub-demo/conversations", conversationRetentionDays: 30, requestMetadataDays: 90 }; },
+    async settings() { return settingsSnapshot(); },
+    async saveSettings(revision, settings) { if (revision !== String(settingsRevision)) throw new Error("Configuration changed outside Settings. Reload before saving."); savedSettings = copy(settings); settingsRevision++; return settingsSnapshot(); },
+    async chooseDirectory() { return "~/agenthub-demo-conversations"; },
   };
 }
 

@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
+use toml_edit::{value, DocumentMut, Item};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,6 +28,7 @@ pub struct Server {
 #[serde(default)]
 pub struct Privacy {
     pub log_conversations: bool,
+    #[serde(deserialize_with = "deserialize_log_directory")]
     pub conversation_log_directory: Option<PathBuf>,
     pub conversation_retention_days: u64,
     pub conversation_max_file_mb: u64,
@@ -54,7 +58,41 @@ impl Default for Privacy {
             log_conversations: false,
             conversation_log_directory: None,
             conversation_retention_days: 30,
-            conversation_max_file_mb: 10,
+            conversation_max_file_mb: 500,
+        }
+    }
+}
+
+fn deserialize_log_directory<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PathBuf>, D::Error> {
+    Ok(Option::<PathBuf>::deserialize(deserializer)?.filter(|path| !path.as_os_str().is_empty()))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsValues {
+    pub port_start: u16,
+    pub port_end: u16,
+    pub request_timeout_seconds: u64,
+    pub log_conversations: bool,
+    pub conversation_log_directory: Option<PathBuf>,
+    pub conversation_retention_days: u64,
+    pub conversation_max_file_mb: u64,
+    pub request_metadata_days: u64,
+}
+
+impl From<&Config> for SettingsValues {
+    fn from(config: &Config) -> Self {
+        Self {
+            port_start: config.server.port_start,
+            port_end: config.server.port_end,
+            request_timeout_seconds: config.server.request_timeout_seconds,
+            log_conversations: config.privacy.log_conversations,
+            conversation_log_directory: config.privacy.conversation_log_directory.clone(),
+            conversation_retention_days: config.privacy.conversation_retention_days,
+            conversation_max_file_mb: config.privacy.conversation_max_file_mb,
+            request_metadata_days: config.retention.request_metadata_days,
         }
     }
 }
@@ -80,15 +118,171 @@ fn validate(config: &Config) -> anyhow::Result<()> {
     if config.server.bind != "127.0.0.1" && config.server.bind != "::1" {
         anyhow::bail!("server.bind must be a loopback address (127.0.0.1 or ::1)");
     }
+    if config.server.port_start == 0 {
+        anyhow::bail!("server.port_start must be greater than zero");
+    }
     if config.server.port_start > config.server.port_end {
         anyhow::bail!("server.port_start must not exceed server.port_end");
     }
     if config.server.request_timeout_seconds == 0 {
         anyhow::bail!("server.request_timeout_seconds must be greater than zero");
     }
-    if config.privacy.conversation_max_file_mb == 0 {
-        anyhow::bail!("privacy.conversation_max_file_mb must be greater than zero");
+    if config.privacy.conversation_max_file_mb == 0
+        || config.privacy.conversation_max_file_mb > 1_000_000
+    {
+        anyhow::bail!("privacy.conversation_max_file_mb must be between 1 and 1000000");
     }
+    if config.privacy.conversation_retention_days > 1_000_000
+        || config.retention.request_metadata_days > 1_000_000
+    {
+        anyhow::bail!("retention days must not exceed 1000000");
+    }
+    if config.server.request_timeout_seconds > 31_536_000 {
+        anyhow::bail!("server.request_timeout_seconds must not exceed 31536000");
+    }
+    Ok(())
+}
+
+fn revision(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+pub fn read_settings(path: &Path) -> anyhow::Result<(SettingsValues, String)> {
+    let text = fs::read_to_string(path)?;
+    let config: Config = toml::from_str(&text).map_err(|_| {
+        anyhow::anyhow!(
+            "Configuration is invalid TOML or has invalid values; fix it in the file before saving"
+        )
+    })?;
+    validate(&config)?;
+    Ok((SettingsValues::from(&config), revision(&text)))
+}
+
+fn update_item(
+    doc: &mut DocumentMut,
+    section: &str,
+    key: &str,
+    mut new: Item,
+) -> anyhow::Result<()> {
+    let table = doc
+        .as_table_mut()
+        .entry(section)
+        .or_insert(Item::Table(toml_edit::Table::new()))
+        .as_table_like_mut()
+        .ok_or_else(|| anyhow::anyhow!("Cannot safely edit configuration section {section}"))?;
+    if let Some(old) = table.get_mut(key) {
+        let old_value = old.as_value().ok_or_else(|| {
+            anyhow::anyhow!("Cannot safely edit configuration field {section}.{key}")
+        })?;
+        *new.as_value_mut().unwrap().decor_mut() = old_value.decor().clone();
+        *old = new;
+    } else {
+        table.insert(key, new);
+    }
+    Ok(())
+}
+
+pub fn save_settings(
+    path: &Path,
+    expected_revision: &str,
+    settings: &SettingsValues,
+) -> anyhow::Result<()> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        anyhow::bail!("Cannot safely replace a symlinked configuration file; edit it manually");
+    }
+    let text = fs::read_to_string(path)?;
+    if revision(&text) != expected_revision {
+        anyhow::bail!("Configuration changed outside Settings. Reload before saving.");
+    }
+    let mut config: Config = toml::from_str(&text)
+        .map_err(|_| anyhow::anyhow!("Configuration is invalid; fix the file before saving"))?;
+    validate(&config)?;
+    let previous = SettingsValues::from(&config);
+    config.server.port_start = settings.port_start;
+    config.server.port_end = settings.port_end;
+    config.server.request_timeout_seconds = settings.request_timeout_seconds;
+    config.privacy.log_conversations = settings.log_conversations;
+    config.privacy.conversation_log_directory = settings
+        .conversation_log_directory
+        .clone()
+        .filter(|p| !p.as_os_str().is_empty());
+    config.privacy.conversation_retention_days = settings.conversation_retention_days;
+    config.privacy.conversation_max_file_mb = settings.conversation_max_file_mb;
+    config.retention.request_metadata_days = settings.request_metadata_days;
+    validate(&config)?;
+    let mut doc = text
+        .parse::<DocumentMut>()
+        .map_err(|_| anyhow::anyhow!("Cannot safely edit the configuration file"))?;
+    macro_rules! update {
+        ($field:ident, $section:literal, $key:literal) => {
+            if previous.$field != settings.$field {
+                update_item(&mut doc, $section, $key, value(settings.$field as i64))?;
+            }
+        };
+    }
+    update!(port_start, "server", "port_start");
+    update!(port_end, "server", "port_end");
+    update!(request_timeout_seconds, "server", "request_timeout_seconds");
+    update!(
+        conversation_retention_days,
+        "privacy",
+        "conversation_retention_days"
+    );
+    update!(
+        conversation_max_file_mb,
+        "privacy",
+        "conversation_max_file_mb"
+    );
+    update!(request_metadata_days, "retention", "request_metadata_days");
+    if previous.log_conversations != settings.log_conversations {
+        update_item(
+            &mut doc,
+            "privacy",
+            "log_conversations",
+            value(settings.log_conversations),
+        )?;
+    }
+    if previous.conversation_log_directory != config.privacy.conversation_log_directory {
+        // An empty string represents the default directory without removing comments attached to the key.
+        let directory = config
+            .privacy
+            .conversation_log_directory
+            .as_deref()
+            .unwrap_or(Path::new(""));
+        let directory = directory
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("Log directory must be valid Unicode"))?;
+        update_item(
+            &mut doc,
+            "privacy",
+            "conversation_log_directory",
+            value(directory),
+        )?;
+    }
+    let mut output = doc.to_string();
+    if text.contains("\r\n") {
+        if text.replace("\r\n", "").contains('\n') {
+            anyhow::bail!("Cannot safely edit a configuration file with mixed line endings; normalize them first");
+        }
+        output = output.replace('\n', "\r\n");
+    }
+    let check: Config = toml::from_str(&output)
+        .map_err(|_| anyhow::anyhow!("Cannot safely update the configuration file"))?;
+    validate(&check)?;
+    if SettingsValues::from(&check) != SettingsValues::from(&config) {
+        anyhow::bail!("Cannot safely update the configuration file");
+    }
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let permissions = fs::metadata(path)?.permissions();
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.as_file().set_permissions(permissions)?;
+    temp.write_all(output.as_bytes())?;
+    temp.as_file().sync_all()?;
+    if revision(&fs::read_to_string(path)?) != expected_revision {
+        anyhow::bail!("Configuration changed outside Settings. Reload before saving.");
+    }
+    temp.persist(path)
+        .map_err(|_| anyhow::anyhow!("Could not replace the configuration file"))?;
     Ok(())
 }
 
@@ -96,15 +290,140 @@ fn validate(config: &Config) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn edits_only_changed_fields_preserving_comments_and_unknown_content() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        let original = "# heading\n[server]\nport_start = 43100 # start comment\nport_end = 43999\n\n[privacy]\n# location\nconversation_log_directory = '/logs' # keep this\nlog_conversations = false\n\n[custom]\nanswer = 42 # unknown\n";
+        fs::write(&p, original).unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        settings.port_start = 43200;
+        settings.conversation_log_directory = None;
+        save_settings(&p, &revision, &settings).unwrap();
+        let result = fs::read_to_string(&p).unwrap();
+        assert_eq!(
+            result,
+            original
+                .replace("43100 # start", "43200 # start")
+                .replace("'/logs' # keep", "\"\" # keep")
+        );
+        assert_eq!(read_settings(&p).unwrap().0, settings);
+    }
+
+    #[test]
+    fn preserves_crlf_and_inline_tables() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        let text = "# heading\r\nserver = { port_start = 43100, port_end = 43999 } # keep\r\n";
+        fs::write(&p, text).unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        settings.port_start = 43200;
+        save_settings(&p, &revision, &settings).unwrap();
+        assert_eq!(
+            fs::read_to_string(&p).unwrap(),
+            text.replace("43100", "43200")
+        );
+    }
+
+    #[test]
+    fn rejects_mixed_line_endings_without_writing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        let text = "# heading\r\n[server]\nport_start = 43100\n";
+        fs::write(&p, text).unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        settings.port_start = 43200;
+        assert!(save_settings(&p, &revision, &settings)
+            .unwrap_err()
+            .to_string()
+            .contains("mixed line endings"));
+        assert_eq!(fs::read_to_string(&p).unwrap(), text);
+    }
+
+    #[test]
+    fn rejects_conflicts_invalid_values_and_invalid_files_without_writing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        fs::write(&p, "# initial\n[server]\n").unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        fs::write(&p, "# external comment\n[server]\n").unwrap();
+        assert!(save_settings(&p, &revision, &settings)
+            .unwrap_err()
+            .to_string()
+            .contains("changed outside"));
+        let (_, revision) = read_settings(&p).unwrap();
+        settings.port_start = 0;
+        assert!(save_settings(&p, &revision, &settings).is_err());
+        assert_eq!(
+            fs::read_to_string(&p).unwrap(),
+            "# external comment\n[server]\n"
+        );
+        fs::write(&p, "[broken\n").unwrap();
+        assert!(read_settings(&p).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "[broken\n");
+    }
+
+    #[test]
+    fn creates_missing_sections_and_round_trips_all_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        fs::write(&p, "# kept\n").unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        settings.port_start = 43200;
+        settings.port_end = 43299;
+        settings.request_timeout_seconds = 42;
+        settings.log_conversations = true;
+        settings.conversation_log_directory = Some(PathBuf::from("/logs"));
+        settings.conversation_retention_days = 4;
+        settings.conversation_max_file_mb = 20;
+        settings.request_metadata_days = 7;
+        save_settings(&p, &revision, &settings).unwrap();
+        assert_eq!(read_settings(&p).unwrap().0, settings);
+        assert!(fs::read_to_string(p).unwrap().contains("# kept"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml");
+        fs::write(&p, "# configuration\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
+        let (mut settings, revision) = read_settings(&p).unwrap();
+        settings.request_timeout_seconds = 123;
+        save_settings(&p, &revision, &settings).unwrap();
+        assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_without_replacing_it() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("target");
+        let p = d.path().join("config.toml");
+        fs::write(&target, "# original\n").unwrap();
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        let (settings, revision) = read_settings(&p).unwrap();
+        assert!(save_settings(&p, &revision, &settings).is_err());
+        assert!(fs::symlink_metadata(&p).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
     fn creates_and_loads_config() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("config.toml");
         let a = load(&p).unwrap();
         assert!(!a.privacy.log_conversations);
+        assert_eq!(a.privacy.conversation_max_file_mb, 500);
         assert!(p.exists());
         let b = load(&p).unwrap();
         assert_eq!(b.server.port_start, 43100);
         assert_eq!(b.server.request_timeout_seconds, 1800);
+        assert_eq!(b.privacy.conversation_max_file_mb, 500);
+        fs::write(&p, "[privacy]\n").unwrap();
+        assert_eq!(load(&p).unwrap().privacy.conversation_max_file_mb, 500);
+        fs::write(&p, "[privacy]\nconversation_max_file_mb = 10\n").unwrap();
+        assert_eq!(load(&p).unwrap().privacy.conversation_max_file_mb, 10);
     }
 
     #[test]

@@ -110,10 +110,22 @@ export interface RequestStat {
   createdAt: string;
 }
 
-export interface Settings {
+export interface SettingsValues {
+  portStart: number;
+  portEnd: number;
+  requestTimeoutSeconds: number;
   logConversations: boolean;
-  configPath: string;
-  conversationLogPath: string;
+  conversationLogDirectory: string | null;
   conversationRetentionDays: number;
+  conversationMaxFileMb: number;
   requestMetadataDays: number;
+}
+
+export interface Settings {
+  configPath: string;
+  defaultConversationLogPath: string;
+  statisticsDirectory: string;
+  saved: SettingsValues;
+  active: SettingsValues;
+  revision: string;
 }

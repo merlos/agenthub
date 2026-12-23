@@ -7,7 +7,7 @@ const captures = [
   { name: "providers", path: "/providers", heading: "Providers", readyText: "OpenAI" },
   { name: "openai-statistics", path: "/providers/demo-openai/stats", heading: "OpenAI statistics", readyText: "Current billing period" },
   { name: "request-logs", path: "/logs", heading: "Request logs", readyText: "gpt-5-mini" },
-  { name: "settings", path: "/settings", heading: "Settings", readyText: "~/.config/agenthub-demo/config.toml" },
+  { name: "settings", path: "/settings", heading: "Settings", readyText: "~/.config/agenthub-demo/config.toml", fullPage: true },
 ] as const;
 
 for (const capture of captures) {

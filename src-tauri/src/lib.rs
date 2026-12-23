@@ -6,6 +6,7 @@ mod model;
 mod model_catalog;
 mod provider_stats;
 mod proxy;
+mod storage;
 
 use db::Database;
 use model::*;
@@ -20,7 +21,9 @@ struct AppState {
     db: Arc<Database>,
     proxy: Arc<ProxyManager>,
     config_path: std::path::PathBuf,
+    data_directory: std::path::PathBuf,
     config: config::Config,
+    settings_lock: std::sync::Mutex<()>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -357,32 +360,51 @@ fn set_provider_billing_start_day(state: State<AppState>, id: String, day: u32) 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
-    log_conversations: bool,
     config_path: String,
-    conversation_log_path: String,
-    conversation_retention_days: u64,
-    request_metadata_days: u64,
+    default_conversation_log_path: String,
+    statistics_directory: String,
+    active: config::SettingsValues,
+    saved: config::SettingsValues,
+    revision: String,
+}
+
+fn settings_snapshot(state: &AppState) -> Result<Settings> {
+    let (saved, revision) = config::read_settings(&state.config_path).map_err(safe_error)?;
+    Ok(Settings {
+        config_path: state.config_path.display().to_string(),
+        default_conversation_log_path: state
+            .data_directory
+            .join("conversations")
+            .display()
+            .to_string(),
+        statistics_directory: state.data_directory.display().to_string(),
+        active: config::SettingsValues::from(&state.config),
+        saved,
+        revision,
+    })
 }
 
 #[tauri::command]
-fn get_settings(state: State<AppState>) -> Settings {
-    let config_directory = state
-        .config_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let log_path = state
-        .config
-        .privacy
-        .conversation_log_directory
-        .clone()
-        .unwrap_or_else(|| config_directory.join("conversations"));
-    Settings {
-        log_conversations: state.config.privacy.log_conversations,
-        config_path: state.config_path.display().to_string(),
-        conversation_log_path: log_path.display().to_string(),
-        conversation_retention_days: state.config.privacy.conversation_retention_days,
-        request_metadata_days: state.config.retention.request_metadata_days,
-    }
+fn get_settings(state: State<AppState>) -> Result<Settings> {
+    let _guard = state
+        .settings_lock
+        .lock()
+        .map_err(|_| "Settings are unavailable")?;
+    settings_snapshot(&state)
+}
+
+#[tauri::command]
+fn save_settings(
+    state: State<AppState>,
+    revision: String,
+    settings: config::SettingsValues,
+) -> Result<Settings> {
+    let _guard = state
+        .settings_lock
+        .lock()
+        .map_err(|_| "Settings are unavailable")?;
+    config::save_settings(&state.config_path, &revision, &settings).map_err(safe_error)?;
+    settings_snapshot(&state)
 }
 
 fn validate_provider(provider: &ProviderInput) -> Result<()> {
@@ -440,16 +462,23 @@ fn app_version() -> &'static str {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let directory = config::config_dir();
             std::fs::create_dir_all(&directory)?;
             let config_path = directory.join("config.toml");
             let config = config::load(&config_path)?;
-            let database = Arc::new(Database::open(&directory.join("agenthub.db"))?);
+            let data_directory = storage::data_dir()?;
+            storage::prepare(
+                &directory,
+                &data_directory,
+                config.privacy.conversation_log_directory.is_none(),
+            )?;
+            let database = Arc::new(Database::open(&data_directory.join("agenthub.db"))?);
             let proxy = Arc::new(ProxyManager::new(
                 database.clone(),
                 config.clone(),
-                &directory,
+                &data_directory,
             ));
             let startup = proxy.clone();
             tauri::async_runtime::spawn(async move {
@@ -459,7 +488,9 @@ pub fn run() {
                 db: database,
                 proxy,
                 config_path,
+                data_directory,
                 config,
+                settings_lock: std::sync::Mutex::new(()),
             });
             Ok(())
         })
@@ -479,7 +510,8 @@ pub fn run() {
             provider_stats,
             application_stats,
             set_provider_billing_start_day,
-            get_settings
+            get_settings,
+            save_settings
         ])
         .run(tauri::generate_context!())
         .expect("failed to run agenthub");
@@ -492,6 +524,40 @@ mod tests {
     #[test]
     fn app_version_matches_package_version() {
         assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn settings_snapshot_reports_data_directories_and_rotation_default() {
+        let d = tempfile::tempdir().unwrap();
+        let config_path = d.path().join("config.toml");
+        let config = config::load(&config_path).unwrap();
+        let data_directory = d.path().join("data");
+        std::fs::create_dir(&data_directory).unwrap();
+        let db = Arc::new(Database::open(&data_directory.join("agenthub.db")).unwrap());
+        let proxy = Arc::new(ProxyManager::new(
+            db.clone(),
+            config.clone(),
+            &data_directory,
+        ));
+        let state = AppState {
+            db,
+            proxy,
+            config_path,
+            data_directory: data_directory.clone(),
+            config,
+            settings_lock: std::sync::Mutex::new(()),
+        };
+        let snapshot = settings_snapshot(&state).unwrap();
+        assert_eq!(
+            snapshot.statistics_directory,
+            data_directory.display().to_string()
+        );
+        assert_eq!(
+            snapshot.default_conversation_log_path,
+            data_directory.join("conversations").display().to_string()
+        );
+        assert_eq!(snapshot.saved.conversation_max_file_mb, 500);
+        assert_eq!(snapshot.active.conversation_max_file_mb, 500);
     }
 
     #[test]

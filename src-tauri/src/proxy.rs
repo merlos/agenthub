@@ -356,7 +356,7 @@ fn provider_key(provider: &Provider) -> Result<String, ProxyError> {
 pub struct ProxyManager {
     db: Arc<Database>,
     config: Config,
-    config_directory: std::path::PathBuf,
+    data_directory: std::path::PathBuf,
     servers: Mutex<HashMap<String, ServerHandle>>,
     pub catalog: Arc<ModelCatalog>,
 }
@@ -367,11 +367,11 @@ struct ServerHandle {
 }
 
 impl ProxyManager {
-    pub fn new(db: Arc<Database>, config: Config, config_directory: &Path) -> Self {
+    pub fn new(db: Arc<Database>, config: Config, data_directory: &Path) -> Self {
         Self {
             db,
             config,
-            config_directory: config_directory.to_path_buf(),
+            data_directory: data_directory.to_path_buf(),
             servers: Mutex::new(HashMap::new()),
             catalog: Arc::new(ModelCatalog::default()),
         }
@@ -408,7 +408,7 @@ impl ProxyManager {
                     self.config.server.request_timeout_seconds,
                 ))
                 .build()?,
-            conversations: ConversationLogger::new(&self.config.privacy, &self.config_directory),
+            conversations: ConversationLogger::new(&self.config.privacy, &self.data_directory),
             catalog: self.catalog.clone(),
         };
         let router = Router::new().fallback(forward).with_state(state);

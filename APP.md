@@ -249,15 +249,45 @@ Authentication failures are recorded without storing the supplied credential.
 
 ## Privacy and storage
 
-Conversation logging is disabled by default and can only be enabled in
-`config.toml`. When enabled, request and response bodies are written to rotated
-JSONL files with configurable retention. Bodies are never written to SQLite.
-Streaming bodies are captured only when conversation logging is enabled.
-Non-UTF-8 bodies, such as generated audio, are represented as base64 records.
+The Settings page edits the automatic application port range, provider request
+timeout, conversation logging, its directory, retention and rotation size, and
+request metadata retention (shown as Statistics data retention). Each field
+explains its purpose and relevant risks.
+The directory can be entered manually or selected with a native folder picker.
+The bind address is not editable in the UI and remains loopback-only.
 
-- `config.toml`: advanced server, privacy, and retention settings
-- `agenthub.db`: provider metadata, applications, and request statistics
-- `conversations/*.jsonl`: optional conversation logs
+Conversation logging is disabled by default and must be explicitly enabled in
+Settings or `config.toml`. When enabled, request and response bodies are written
+to rotated JSONL files with configurable retention. Bodies are never written to
+SQLite. Streaming bodies are captured only when conversation logging is enabled.
+Non-UTF-8 bodies, such as generated audio, are represented as base64 records.
+Use a dedicated log directory: cleanup considers all `.jsonl` files in it.
+Conversation logs are pruned on logging; request metadata is pruned at startup.
+Reducing retention can permanently delete older data. The default rotation size
+is 500 MB; existing explicitly configured sizes remain unchanged.
+
+Settings edits preserve TOML comments, formatting, and unknown fields. External
+file changes detected since opening Settings require reloading before saving.
+Writes use a same-directory temporary file and atomic replacement, but cannot
+prevent a non-cooperating editor from writing between the last check and replacement.
+Symlinked configuration files must be edited manually, and mixed line endings
+must be normalized before saving in Settings. An empty
+`conversation_log_directory` uses the default directory. The directory is created
+on logging and its writability is not checked when settings are saved.
+
+- `config.toml` in the platform configuration directory: server, privacy, and retention settings
+- `~/.agenthub/agenthub.db`: provider metadata, applications, and request statistics
+- `~/.agenthub/conversations/*.jsonl`: optional conversation logs unless a custom directory is set
 - OS keyring: provider API credentials
 
-Configuration changes require an application restart.
+On upgrade, users should quit all old instances first. If the new database does
+not exist, a SQLite snapshot (including committed WAL data) is copied from the
+old configuration directory. Regular `.jsonl` files in the default log directory
+are copied once, without overwriting files with matching names; symlinks are not
+copied. Custom log directories are left unchanged. Old files are not deleted and old logs are not covered by cleanup in
+the new directory; they may contain sensitive data. A conflicting filename stays
+only in the old directory.
+
+Configuration changes require an application restart. Settings distinguishes saved
+values from the active values until restart; enabling or disabling conversation
+logging also takes effect only after restart.
