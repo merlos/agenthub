@@ -242,13 +242,14 @@ mod tests {
         .unwrap();
         let old_path = log_directory.join("provider-checks-2000-01-01.jsonl");
         fs::write(&old_path, "old").unwrap();
-        filetime::set_file_mtime(
-            &old_path,
-            filetime::FileTime::from_system_time(
-                std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
-            ),
-        )
-        .unwrap();
+        let old_time =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60);
+        OpenOptions::new()
+            .write(true)
+            .open(&old_path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old_time))
+            .unwrap();
         log_failure(
             directory.path(),
             &provider(),
