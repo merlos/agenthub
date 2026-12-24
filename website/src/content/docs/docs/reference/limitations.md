@@ -13,6 +13,7 @@ description: Current capability boundaries and expected behavior.
 - Providers without a working model-list endpoint cannot use **All provider models** and should use default-only or selected-model policy.
 - Multi-provider connections require prefixed model IDs. Adding a second provider or editing a provider prefix requires updating client model names.
 - Catalog checks do not guarantee inference access or endpoint capabilities. Cached catalogs may be up to five minutes old; manual refresh bypasses the cache.
+- Automatic and manual provider checks test only a short non-streaming chat request to the saved default model; they may consume quota or incur charges and do not verify client configuration, application policies, other models, or streaming. Some models may reject the test parameters or return an unverifiable response even when other requests work.
 - Aggregate model discovery fails if any required catalog is unavailable; partial model lists and automatic fallback are not supported.
 - Configuration file changes require an application restart.
 - Headless mode runs an existing desktop configuration; it does not provide setup or management commands. OS keyring access is still required for providers with credentials.

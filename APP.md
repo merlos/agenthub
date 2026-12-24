@@ -147,7 +147,8 @@ bundled frontend rather than trying to connect to the Vite development server.
 
 - Native configuration presets for OpenAI, Azure OpenAI, Anthropic, Google
   Gemini, and Amazon Bedrock.
-- Presets for OpenRouter, DeepSeek, and local Ollama (`http://localhost:11434/v1`).
+- Presets for OpenRouter, DeepSeek (`deepseek-flash` for new providers), and local
+  Ollama (`http://localhost:11434/v1`). Existing provider models are not changed.
 - Generic OpenAI-compatible endpoint support, including loopback services.
 - Provider credentials are write-only in the UI and stored in the OS keyring.
 - After entering the API key, available models can be loaded from each provider
@@ -163,6 +164,25 @@ bundled frontend rather than trying to connect to the Vite development server.
   `ant`, `gem`, `az`, `aws`, `or`, `ds`, `ollama`, and a display-name slug for
   compatible providers; collisions receive numbered suffixes. Prefix edits
   require confirmation because existing prefixed client model IDs break.
+- With **Auto check availability** enabled in Settings → Server (the default),
+  providers are checked the first time the Providers page is opened in an application
+  session; each saved provider without a session result is checked once, with at most
+  two checks running concurrently. Saving provider settings also starts a fresh check.
+  Changes to the setting take effect after restart. The check sends a non-streaming
+  chat request containing `Hi`
+  to the saved default model with a 60-second timeout and a 1,024-token output limit.
+  OpenAI and Azure use `max_completion_tokens`; other providers use `max_tokens`.
+  Checks may incur provider charges or consume quota. They are not recorded as
+  application traffic or in conversation logs. Results clear on provider edits,
+  deletion, or restart. The result appears as **Available** or **Needs attention**
+  with a relative timestamp; the icon refresh control retries a check. Only failures
+  expose check details. Failures show safe diagnostics and HTTP status where available,
+  not raw provider errors; failure does
+  not necessarily mean the provider is down. A successful check does not test client
+  configuration, application model policies, other models, endpoint capabilities,
+  or streaming. Failed-check metadata is written to rotating, private JSONL files in
+  `~/.agenthub/provider-checks/`; request/response bodies and credentials are never
+  written there.
 - Successful model catalogs are cached in memory for up to five minutes and
   shared across application listeners and the UI. Refresh bypasses the cache;
   provider edits/deletion invalidate it. Failures are not cached and a failed
@@ -279,9 +299,9 @@ Authentication failures are recorded without storing the supplied credential.
 ## Privacy and storage
 
 The Settings page edits the automatic application port range, provider request
-timeout, conversation logging, its directory, retention and rotation size, and
-request metadata retention (shown as Statistics data retention). Each field
-explains its purpose and relevant risks.
+timeout, automatic provider availability checks, conversation logging, its
+directory, retention and rotation size, and request metadata retention (shown as
+Statistics data retention). Each field explains its purpose and relevant risks.
 The directory can be entered manually or selected with a native folder picker.
 The bind address is not editable in the UI and remains loopback-only.
 

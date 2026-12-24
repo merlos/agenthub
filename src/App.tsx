@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AppWindow, BarChart3, Box, Check, Copy, KeyRound, Plus, Power, RefreshCw, Search, Server, Settings as SettingsIcon, ShieldCheck, Trash2, X } from "lucide-react";
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { api } from "./api";
-import type { Application, DashboardStats, Provider, ProviderKind, ProviderUsage } from "./types";
+import type { Application, DashboardStats, Provider, ProviderKind, ProviderStatus, ProviderUsage } from "./types";
 import SettingsPage from "./SettingsPage";
 import ApplicationDialog, { type ConnectionInput } from "./ApplicationDialog";
 import { connectionModelIds, connectionProviders, suggestedPrefix } from "./providerModels";
@@ -16,7 +16,7 @@ const providerDefaults: Record<ProviderKind, { url: string; model: string; hint:
   azure: { url: "https://YOUR-RESOURCE.openai.azure.com", model: "deployment-name", hint: "Use the endpoint and key from Azure AI Foundry. Model must be your deployment name." },
   aws: { url: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1", model: "openai.gpt-oss-20b-1:0", hint: "Create a long-term Amazon Bedrock API key in the AWS console and choose the endpoint region you use." },
   openrouter: { url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini", hint: "Create a key at openrouter.ai/settings/keys." },
-  deepseek: { url: "https://api.deepseek.com/v1", model: "deepseek-chat", hint: "Create a key in platform.deepseek.com/api_keys." },
+  deepseek: { url: "https://api.deepseek.com/v1", model: "deepseek-flash", hint: "Create a key in platform.deepseek.com/api_keys." },
   ollama: { url: "http://localhost:11434/v1", model: "llama3.2", hint: "Ollama runs locally and does not require an API key." },
   compatible: { url: "http://localhost:11434/v1", model: "", hint: "Enter an OpenAI-compatible /v1 base URL. The key may be empty for local services." },
 };
@@ -99,13 +99,83 @@ function ClientConfiguration({ app, providers, onClose }: { app: Application; pr
 
 function Providers() {
   const [items, setItems] = useState<Provider[]>([]), [stats, setStats] = useState<ProviderUsage[]>([]), [editing, setEditing] = useState<Partial<Provider>>(), [error, setError] = useState("");
-  const reload = useCallback(() => Promise.all([api.providers().then(setItems), api.providerUsage().then(setStats)]).catch(e => setError(String(e))), []);
+  const [statuses, setStatuses] = useState<ProviderStatus[]>([]), [providersLoaded, setProvidersLoaded] = useState(false), [statusesLoaded, setStatusesLoaded] = useState(false), [autoCheckEnabled, setAutoCheckEnabled] = useState<boolean>();
+  const autoCheckStarted = useRef(false);
+  const reloadStatuses = useCallback(async () => {
+    const next = await api.providerStatuses();
+    setStatuses(next);
+    setStatusesLoaded(true);
+    return next;
+  }, []);
+  const reload = useCallback(() => Promise.all([
+    api.providers().then(providers => { setItems(providers); setProvidersLoaded(true); }),
+    api.providerUsage().then(setStats),
+    reloadStatuses(),
+  ]).catch(e => setError(String(e))), [reloadStatuses]);
   useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void api.settings().then(snapshot => setAutoCheckEnabled(snapshot.active.autoCheckAvailability)).catch(() => setAutoCheckEnabled(false)); }, []);
+  const check = useCallback(async (id: string, clearError = true) => {
+    if (clearError) setError("");
+    setStatuses(current => [...current.filter(status => status.providerId !== id), { providerId: id, state: "checking", checkedAt: current.find(status => status.providerId === id)?.checkedAt ?? null, httpStatus: null, detail: null }]);
+    try { await api.checkProviderStatus(id); }
+    catch { setError("The provider check could not be completed. If the provider was changed, check it again."); }
+    finally { try { await reloadStatuses(); } catch { setError("Could not load provider check status."); } }
+  }, [reloadStatuses]);
+  useEffect(() => {
+    if (!providersLoaded || !statusesLoaded || autoCheckEnabled === undefined || autoCheckStarted.current) return;
+    autoCheckStarted.current = true;
+    if (!autoCheckEnabled) return;
+    const unchecked = items.filter(provider => !statuses.some(status => status.providerId === provider.id)).map(provider => provider.id);
+    let next = 0;
+    const worker = async () => {
+      while (next < unchecked.length) {
+        const id = unchecked[next++];
+        await check(id, false);
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(2, unchecked.length) }, worker));
+  }, [autoCheckEnabled, check, items, providersLoaded, statuses, statusesLoaded]);
+  const checking = statuses.some(status => status.state === "checking");
+  useEffect(() => {
+    if (!checking) return;
+    const timer = window.setInterval(() => { void reloadStatuses().catch(() => setError("Could not load provider check status.")); }, 2000);
+    return () => window.clearInterval(timer);
+  }, [checking, reloadStatuses]);
   const [applications, setApplications] = useState<Application[]>([]);
   useEffect(() => { void api.applications().then(setApplications).catch(e => setError(String(e))); }, []);
   const affected = (id: string) => applications.filter(app => connectionProviders(app).some(binding => binding.providerId === id) || (!connectionProviders(app).length && items.find(provider => provider.id === id)?.isDefault));
   const remove = async (id: string) => { const names = affected(id).map(app => app.name).join(", "); if (confirm(`Delete this provider?${names ? ` Affected applications: ${names}. Explicit connections will need this provider removed or replaced; they will not silently fall back.` : ""} Connections following the global default will follow the next default.`)) { try { await api.deleteProvider(id); await reload(); } catch(e) { setError(String(e)); } } };
-  return <><Header title="Providers" subtitle="Manage credentials and model endpoints" action={<button className="primary" onClick={() => setEditing({})}><Plus/>Add provider</button>}/><ErrorBox message={error}/><div className="provider-list">{items.map(p => { const usage = stats.find(item => item.providerId === p.id); return <article key={p.id}><div className="provider-logo">{p.name.slice(0,2).toUpperCase()}</div><div className="provider-details grow"><div className="row"><h3>{p.name}</h3><code className="badge">{p.prefix}/</code>{p.isDefault && <span className="badge">Default</span>}</div><p>{p.kind} · {p.prefix}/{p.defaultModel}</p><small>{p.baseUrl}</small></div><dl className="provider-stats"><div><dt>Total tokens</dt><dd>{number(usage?.totalTokens ?? 0)}</dd></div><div title={usage ? `Billing period: ${usage.periodStart} – ${usage.periodEnd} (UTC)` : undefined}><dt>Month tokens</dt><dd>{number(usage?.monthTokens ?? 0)}</dd></div></dl><div className="provider-actions"><span className={p.hasSecret || !providerNeedsKey(p.kind) ? "status good" : "status warn"}>{p.hasSecret ? "Key configured" : providerNeedsKey(p.kind) ? "No key" : "Local"}</span>{!p.isDefault && <button className="secondary" onClick={() => void api.setDefaultProvider(p.id).then(reload)}>Make default</button>}<Link className="icon" to={`/providers/${encodeURIComponent(p.id)}/stats`} aria-label={`Statistics for ${p.name}`} title="Provider statistics"><BarChart3/></Link><button className="icon" aria-label="Edit" onClick={() => setEditing(p)}><SettingsIcon/></button><button className="icon danger" aria-label="Delete" onClick={() => void remove(p.id)}><Trash2/></button></div></article>; })}</div>{!items.length && <Empty icon={Server} title="Add your first provider" text="Connect OpenAI, Anthropic, Google, Azure, AWS, OpenRouter, DeepSeek, Ollama, or any compatible endpoint."/>}{editing && <ProviderDialog provider={editing} providers={items} affected={editing.id ? affected(editing.id).map(app => app.name) : []} onClose={() => setEditing(undefined)} onSave={async p => { await api.saveProvider(p); setEditing(undefined); await reload(); }}/>}</>;
+  return <><Header title="Providers" subtitle="Manage credentials and model endpoints" action={<button className="primary" onClick={() => setEditing({})}><Plus/>Add provider</button>}/><ErrorBox message={error}/><p className="help provider-check-help">Auto check availability in Settings controls first-visit and after-save checks. Each check sends a short request and may use tokens or incur charges. Use the refresh icon for a manual check at any time. Checks do not test client connections, other models, or streaming.</p><div className="provider-list">{items.map(p => { const usage = stats.find(item => item.providerId === p.id); return <article key={p.id}><div className="provider-logo">{p.name.slice(0,2).toUpperCase()}</div><div className="provider-details grow"><div className="row provider-heading"><h3>{p.name}</h3><code className="badge">{p.prefix}/</code>{p.isDefault && <span className="badge">Default</span>}<ProviderCheck provider={p} status={statuses.find(status => status.providerId === p.id)} onCheck={() => void check(p.id)}/></div><p>{p.kind} · {p.prefix}/{p.defaultModel}</p><small>{p.baseUrl}</small></div><dl className="provider-stats"><div><dt>Total tokens</dt><dd>{number(usage?.totalTokens ?? 0)}</dd></div><div title={usage ? `Billing period: ${usage.periodStart} – ${usage.periodEnd} (UTC)` : undefined}><dt>Month tokens</dt><dd>{number(usage?.monthTokens ?? 0)}</dd></div></dl><div className="provider-actions"><span className={p.hasSecret || !providerNeedsKey(p.kind) ? "status good" : "status warn"}>{p.hasSecret ? "Key configured" : providerNeedsKey(p.kind) ? "No key" : "Local"}</span>{!p.isDefault && <button className="secondary" onClick={() => void api.setDefaultProvider(p.id).then(reload)}>Make default</button>}<Link className="icon" to={`/providers/${encodeURIComponent(p.id)}/stats`} aria-label={`Statistics for ${p.name}`} title="Provider statistics"><BarChart3/></Link><button className="icon" aria-label="Edit" onClick={() => setEditing(p)}><SettingsIcon/></button><button className="icon danger" aria-label="Delete" onClick={() => void remove(p.id)}><Trash2/></button></div></article>; })}</div>{!items.length && <Empty icon={Server} title="Add your first provider" text="Connect OpenAI, Anthropic, Google, Azure, AWS, OpenRouter, DeepSeek, Ollama, or any compatible endpoint."/>}{editing && <ProviderDialog provider={editing} providers={items} affected={editing.id ? affected(editing.id).map(app => app.name) : []} onClose={() => setEditing(undefined)} onSave={async p => { const saved = await api.saveProvider(p); setEditing(undefined); await reload(); if (autoCheckEnabled) void check(saved.id); }}/>}</>;
+}
+
+function relativeCheckTime(checkedAt: string) {
+  const elapsedSeconds = Math.round((Date.now() - new Date(checkedAt).getTime()) / 1000);
+  const absoluteSeconds = Math.abs(elapsedSeconds);
+  const [unit, secondsPerUnit] = absoluteSeconds < 60
+    ? ["second", 1] as const
+    : absoluteSeconds < 3600
+      ? ["minute", 60] as const
+      : absoluteSeconds < 86400
+        ? ["hour", 3600] as const
+        : absoluteSeconds < 2_592_000
+          ? ["day", 86400] as const
+          : absoluteSeconds < 31_536_000
+            ? ["month", 2_592_000] as const
+            : ["year", 31_536_000] as const;
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "always" }).format(
+    -Math.round(elapsedSeconds / secondsPerUnit),
+    unit as Intl.RelativeTimeFormatUnit,
+  );
+}
+
+function ProviderCheck({ provider, status, onCheck }: { provider: Provider; status?: ProviderStatus; onCheck: () => void }) {
+  const state = status?.state;
+  return <div className="provider-check">
+    {state && <span role="status" className={`status ${state === "passed" ? "good" : state === "failed" ? "warn" : ""}`}>{state === "passed" ? "Available" : state === "failed" ? "Needs attention" : "Checking…"}</span>}
+    {status?.checkedAt && state !== "checking" && <time className="provider-check-time" dateTime={status.checkedAt} title={new Date(status.checkedAt).toLocaleString()}>{relativeCheckTime(status.checkedAt)}</time>}
+    {state !== "checking" && <button className="icon provider-check-refresh" onClick={onCheck} aria-label={`Check ${provider.name} now`} title={`Check ${provider.name} now`}><RefreshCw/></button>}
+    {state === "failed" && <details><summary>Check details</summary><p>{status?.httpStatus ? `HTTP ${status.httpStatus}. ` : ""}{status?.detail}</p></details>}
+  </div>;
 }
 
 function ProviderDialog({ provider, providers, affected, onClose, onSave }: { provider: Partial<Provider>; providers: Provider[]; affected: string[]; onClose: () => void; onSave: (p: Omit<Provider,"hasSecret"> & { apiKey?: string }) => Promise<void> }) {

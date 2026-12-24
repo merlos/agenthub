@@ -11,6 +11,14 @@ export interface Provider {
   hasSecret: boolean;
 }
 
+export interface ProviderStatus {
+  providerId: string;
+  state: "checking" | "passed" | "failed";
+  checkedAt: string | null;
+  httpStatus: number | null;
+  detail: string | null;
+}
+
 export interface ProviderUsage {
   providerId: string;
   totalTokens: number;
@@ -115,6 +123,7 @@ export interface SettingsValues {
   portEnd: number;
   requestTimeoutSeconds: number;
   logConversations: boolean;
+  autoCheckAvailability: boolean;
   conversationLogDirectory: string | null;
   conversationRetentionDays: number;
   conversationMaxFileMb: number;

@@ -11,8 +11,11 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 | `~/.agenthub/agenthub.db` | Provider metadata, applications, and request statistics |
 | `config.toml` in the platform configuration directory | Advanced server, privacy, and retention settings |
 | `~/.agenthub/conversations/*.jsonl` | Optional request and response bodies (unless a custom folder is configured) |
+| `~/.agenthub/provider-checks/*.jsonl` | Sanitized metadata for failed provider checks |
 
-Request and response bodies are never written to SQLite. Conversation logging must be explicitly enabled in Settings or `config.toml` and writes rotating JSONL files that can contain sensitive information. Enabling or disabling it takes effect after restart. Choose a dedicated log directory: retention cleanup considers all `.jsonl` files there and may permanently delete older files.
+Request and response bodies are never written to SQLite. Conversation logging must be explicitly enabled in Settings or `config.toml` and writes rotating JSONL files that can contain sensitive information. Enabling or disabling it takes effect after restart. Choose a dedicated conversation-log directory: retention cleanup considers all `.jsonl` files there and may permanently delete older files.
+
+Failed provider checks write a separate, automatically rotated diagnostic log under `~/.agenthub/provider-checks/`. Entries include provider/model identifiers, endpoint origin without path or query, HTTP status, elapsed time, and Agenthub's safe diagnostic category. They never include request or response bodies, headers, or credentials. Files older than 30 days are removed; individual files are limited to 1 MiB.
 
 <DocScreenshot name="settings" alt="Settings page indicating that conversation logging is disabled by default and explaining its privacy risks" caption="Review the conversation-logging notice and metadata retention on Settings." />
 

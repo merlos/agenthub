@@ -7,13 +7,19 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 
 Agenthub supports OpenAI, Azure OpenAI, Anthropic, Google Gemini, Amazon Bedrock, OpenRouter, DeepSeek, Ollama, and generic OpenAI-compatible endpoints.
 
-Provider configuration includes a display name, kind, unique model prefix, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually.
+Provider configuration includes a display name, kind, unique model prefix, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually. New DeepSeek providers default to `deepseek-flash`; existing providers keep their saved model ID.
 
 Model prefixes distinguish providers in multi-provider connections, for example `az/gpt-4o` and `oai/gpt-4o`. Suggested defaults are unique, with numbered suffixes for collisions. Prefix changes require confirmation because existing prefixed client model IDs break.
 
 Successful catalogs are cached for up to five minutes. **Refresh models** bypasses the cache. A successful catalog check does not guarantee inference or endpoint support. Deleting a provider shows affected applications; explicit selections need removal or replacement and never silently fall back.
 
 The first provider becomes the default. Select **Make default** on another provider to change where unpinned applications send requests.
+
+## Check a provider
+
+When **Auto check availability** is enabled in Settings → Server (the default), Agenthub checks saved providers without a result the first time you visit the Providers page in a session. At most two checks run concurrently. Saving provider settings starts a fresh check. The setting takes effect after restarting Agenthub; manual checks remain available when it is off. Each check sends a short, non-streaming chat request to the saved default model with a 1,024-token output limit; OpenAI and Azure use `max_completion_tokens`, while other providers use `max_tokens`. Checks time out after 60 seconds and may consume quota or incur charges. They are not included in application statistics or conversation logs. Results clear after provider edits, deletion, or restarting Agenthub. Use the refresh icon beside the result to retry.
+
+A result is shown as **Available** or **Needs attention**, followed by a relative check time and a refresh icon. Only **Needs attention** results show expandable **Check details**, with a safe diagnostic and HTTP status when available; the exact check time is available on hover. A failure can mean the model rejected the test parameters or returned an unverifiable response; it does not necessarily mean the provider is down. A successful check does not verify a client's configuration, application model permissions, other models, other endpoints, or streaming. Failed checks write sanitized metadata to rotating JSONL files in `~/.agenthub/provider-checks/`; request/response bodies and credentials are excluded.
 
 <DocScreenshot name="providers" alt="OpenAI, Anthropic, and Ollama provider entries with default-model, endpoint, usage, and default-provider controls" caption="Manage provider configuration and choose the default provider." />
 

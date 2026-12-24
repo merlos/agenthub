@@ -10,12 +10,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const provider = { id: "p1", name: "OpenAI", kind: "openai", prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt", isDefault: true, hasSecret: true };
 const application = { id: "a1", name: "OpenCode", port: 43100, apiKey: "ah_1234567890", providerId: "p1", enabled: true };
 const stat = { id: 1, application: "OpenCode", provider: "OpenAI", model: "gpt", endpoint: "/chat/completions", modality: "text", status: 200, tokensIn: 2, tokensOut: 3, accumulatedTokensIn: 12, accumulatedTokensOut: 23, durationMs: 40, requestBytes: 10, responseBytes: 20, errorType: null, createdAt: "2026-01-01T00:00:00Z" };
-const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
+const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
 const settings = (overrides = {}) => ({ configPath: "/home/a/config.toml", defaultConversationLogPath: "/home/a/conversations", statisticsDirectory: "/home/a", revision: "1", saved: { ...values, ...overrides }, active: { ...values, ...overrides } });
 
 function responses(command: string) {
   if (command === "app_version") return Promise.resolve("1.2.3-test");
+  if (command === "save_provider") return Promise.resolve(provider);
   if (command === "list_providers") return Promise.resolve([provider]);
+  if (command === "list_provider_statuses") return Promise.resolve([]);
   if (command === "list_provider_usage") return Promise.resolve([{ providerId: "p1", totalTokens: 5, monthTokens: 3, periodStart: "2026-01-01", periodEnd: "2026-01-31" }]);
   if (command === "list_applications") return Promise.resolve([application]);
   if (command === "dashboard_stats") return Promise.resolve({ requests: 1, successRate: 100, tokensIn: 2, tokensOut: 3, averageDurationMs: 40, p95DurationMs: 55, providerTokens: [{ provider: "OpenAI", tokensIn: 2, tokensOut: 3, averageTokensPerSecond: 75 }], daily: [{ day: "2025-12-31", requests: 0 }, { day: "2026-01-01", requests: 2 }], recent: [stat] });
@@ -117,8 +119,137 @@ describe("App", () => {
     const user=userEvent.setup(); page("/applications"); await screen.findAllByText("OpenCode"); await user.click(screen.getByLabelText("Stop")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_application",expect.objectContaining({application:expect.objectContaining({enabled:false})}))); await user.click(screen.getByLabelText("Regenerate key")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("regenerate_application_key",{id:"a1"}));
   });
   it("creates, defaults, edits, and deletes providers", async () => {
-    const user=userEvent.setup(); page("/providers"); expect((await screen.findAllByText("OpenAI")).length).toBeGreaterThan(0); expect(screen.queryByText("Token usage by provider")).not.toBeInTheDocument(); expect(screen.getByText("Total tokens")).toBeInTheDocument(); expect(screen.getByText("Month tokens")).toBeInTheDocument(); expect(screen.queryByText("Input tokens")).not.toBeInTheDocument(); expect(screen.queryByText("Output tokens")).not.toBeInTheDocument(); expect(screen.queryByText("Avg. tok/s")).not.toBeInTheDocument(); expect(screen.getByText("5")).toBeInTheDocument(); expect(screen.getByText("3")).toBeInTheDocument(); expect(screen.getByRole("link", {name:"Statistics for OpenAI"})).toHaveAttribute("href","/providers/p1/stats"); await user.click(screen.getByText("Add provider")); expect(screen.getByText("Load models")).toBeDisabled(); await user.selectOptions(screen.getByLabelText("Provider type"),"deepseek"); expect(screen.getByDisplayValue("https://api.deepseek.com/v1")).toBeInTheDocument(); await user.type(screen.getByLabelText("API key"),"secret"); expect(screen.getByText("Load models")).toBeEnabled(); await user.click(screen.getByText("Save provider")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_provider",expect.anything()));
+    const user=userEvent.setup(); page("/providers"); expect((await screen.findAllByText("OpenAI")).length).toBeGreaterThan(0); expect(screen.queryByText("Token usage by provider")).not.toBeInTheDocument(); expect(screen.getByText("Total tokens")).toBeInTheDocument(); expect(screen.getByText("Month tokens")).toBeInTheDocument(); expect(screen.queryByText("Input tokens")).not.toBeInTheDocument(); expect(screen.queryByText("Output tokens")).not.toBeInTheDocument(); expect(screen.queryByText("Avg. tok/s")).not.toBeInTheDocument(); expect(screen.getByText("5")).toBeInTheDocument(); expect(screen.getByText("3")).toBeInTheDocument(); expect(screen.getByRole("link", {name:"Statistics for OpenAI"})).toHaveAttribute("href","/providers/p1/stats"); await user.click(screen.getByText("Add provider")); expect(screen.getByText("Load models")).toBeDisabled(); await user.selectOptions(screen.getByLabelText("Provider type"),"deepseek"); expect(screen.getByDisplayValue("https://api.deepseek.com/v1")).toBeInTheDocument(); expect(screen.getByDisplayValue("deepseek-flash")).toBeInTheDocument(); await user.type(screen.getByLabelText("API key"),"secret"); expect(screen.getByText("Load models")).toBeEnabled(); await user.click(screen.getByText("Save provider")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_provider",expect.anything()));
     const buttons=screen.getAllByLabelText("Delete"); await user.click(buttons[0]); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("delete_provider",{id:"p1"}));
+  });
+  it("honors the active auto-check setting while keeping manual checks available", async () => {
+    let statuses: unknown[] = [];
+    const failed = { providerId: "p1", state: "failed", checkedAt: new Date().toISOString(), httpStatus: null, detail: "Could not connect." };
+    invoke.mockImplementation((command, args) => {
+      if (command === "get_settings") return Promise.resolve(settings({ autoCheckAvailability: false }));
+      if (command === "list_provider_statuses") return Promise.resolve(statuses);
+      if (command === "check_provider_status") { statuses = [failed]; return Promise.resolve(failed); }
+      return responses(command);
+    });
+    const user = userEvent.setup(); page("/providers");
+    await screen.findByText("OpenAI");
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_settings"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check OpenAI now" })).toBeEnabled());
+    expect(invoke).not.toHaveBeenCalledWith("check_provider_status", { id: "p1" });
+    await user.click(screen.getByRole("button", { name: "Check OpenAI now" }));
+    expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Edit"));
+    await user.clear(screen.getByLabelText("Display name"));
+    await user.type(screen.getByLabelText("Display name"), "Renamed provider");
+    await user.click(screen.getByText("Save provider"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_provider", expect.anything()));
+    expect(invoke.mock.calls.filter(([command]) => command === "check_provider_status")).toHaveLength(1);
+  });
+  it("auto-checks unchecked providers once and skips providers already checked", async () => {
+    const second = { ...provider, id: "p2", name: "Azure", kind: "azure", prefix: "az", defaultModel: "deployment" };
+    const existing = { providerId: "p1", state: "passed", checkedAt: "2026-01-01T10:00:00Z", httpStatus: null, detail: null };
+    let statuses = [existing];
+    invoke.mockImplementation((command, args) => {
+      if (command === "list_providers") return Promise.resolve([provider, second]);
+      if (command === "list_provider_statuses") return Promise.resolve(statuses);
+      if (command === "check_provider_status") {
+        const status = { providerId: args.id, state: "passed", checkedAt: "2026-01-01T10:00:00Z", httpStatus: null, detail: null };
+        statuses = [...statuses, status];
+        return Promise.resolve(status);
+      }
+      return responses(command);
+    });
+    page("/providers");
+    await waitFor(() => expect(screen.getAllByText("Available")).toHaveLength(2));
+    expect(invoke.mock.calls.filter(([command]) => command === "check_provider_status").map(([, args]) => args.id)).toEqual(["p2"]);
+  });
+  it("limits first-visit provider checks to two concurrent requests", async () => {
+    const providers = [provider, { ...provider, id: "p2", name: "Azure" }, { ...provider, id: "p3", name: "DeepSeek" }];
+    const pending: { id: string; resolve: (value: unknown) => void }[] = [];
+    invoke.mockImplementation((command, args) => {
+      if (command === "list_providers") return Promise.resolve(providers);
+      if (command === "list_provider_statuses") return Promise.resolve([]);
+      if (command === "check_provider_status") return new Promise(resolve => pending.push({ id: args.id, resolve }));
+      return responses(command);
+    });
+    page("/providers");
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending.map(check => check.id)).toEqual(["p1", "p2"]);
+    await act(async () => pending[0].resolve({}));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[2].id).toBe("p3");
+    await act(async () => { pending[1].resolve({}); pending[2].resolve({}); });
+  });
+  it("formats provider check times in human-friendly units", async () => {
+    const ages = [20_000, 10 * 60_000, 2 * 60 * 60_000, 2 * 24 * 60 * 60_000, 60 * 24 * 60 * 60_000, 2 * 365 * 24 * 60 * 60_000];
+    const providers = ages.map((_, index) => ({ ...provider, id: `p${index}`, name: `Provider ${index}` }));
+    const statuses = ages.map((age, index) => ({ providerId: `p${index}`, state: "passed", checkedAt: new Date(Date.now() - age).toISOString(), httpStatus: null, detail: null }));
+    invoke.mockImplementation(command => command === "list_providers" ? Promise.resolve(providers) : command === "list_provider_statuses" ? Promise.resolve(statuses) : responses(command));
+    page("/providers");
+    for (const label of ["20 seconds ago", "10 minutes ago", "2 hours ago", "2 days ago", "2 months ago", "2 years ago"]) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    }
+  });
+  it("checks a provider and shows safe failure details, time, and retry", async () => {
+    const failed = { providerId: "p1", state: "failed", checkedAt: "2026-01-01T10:00:00Z", httpStatus: 401, detail: "Authentication or permission denied." };
+    let statuses: unknown[] = [];
+    const checkResolvers: ((value: unknown) => void)[] = [];
+    invoke.mockImplementation(command => command === "check_provider_status" ? new Promise(resolve => { checkResolvers.push(resolve); }) : command === "list_provider_statuses" ? Promise.resolve(statuses) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    expect(await screen.findByText("Checking…")).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("check_provider_status", { id: "p1" });
+    expect(screen.queryByRole("button", { name: "Check OpenAI now" })).not.toBeInTheDocument();
+    statuses = [failed];
+    await act(async () => checkResolvers[0](failed));
+    expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+    expect(screen.getByText(/\d+ (seconds|minutes|hours|days|months|years) ago/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check OpenAI now" })).toHaveAttribute("title", "Check OpenAI now");
+    await user.click(screen.getByText("Check details"));
+    expect(screen.getByText(/HTTP 401\. Authentication or permission denied/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Check OpenAI now" }));
+    expect(screen.getByText("Checking…")).toBeInTheDocument();
+    statuses = [failed];
+    await act(async () => checkResolvers[1](failed));
+    expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+  });
+  it("shows passed checks and safely handles check errors", async () => {
+    const passed = { providerId: "p1", state: "passed", checkedAt: "2026-01-01T10:00:00Z", httpStatus: null, detail: null };
+    invoke.mockImplementation(command => command === "list_provider_statuses" ? Promise.resolve([passed]) : command === "check_provider_status" ? Promise.reject(new Error("secret")) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    expect(await screen.findByText("Available")).toBeInTheDocument();
+    const checkedTime = screen.getByText(/\d+ (seconds|minutes|hours|days|months|years) ago/);
+    expect(checkedTime.tagName).toBe("TIME");
+    expect(checkedTime).toHaveAttribute("title", new Date(passed.checkedAt).toLocaleString());
+    expect(screen.queryByText("Check details")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check OpenAI now" }));
+    expect(await screen.findByText(/provider check could not be completed/)).toBeInTheDocument();
+    expect(screen.queryByText(/secret/)).not.toBeInTheDocument();
+  });
+  it("refreshes a running check and reports status refresh failures", async () => {
+    vi.useFakeTimers();
+    const running = { providerId: "p1", state: "checking", checkedAt: "2026-01-01T10:00:00Z", httpStatus: null, detail: null };
+    const failed = { ...running, state: "failed", httpStatus: null, detail: "Could not connect." };
+    let calls = 0;
+    invoke.mockImplementation(command => command === "list_provider_statuses" ? (++calls === 1 ? Promise.resolve([running]) : calls === 2 ? Promise.reject(new Error("offline")) : Promise.resolve([failed])) : responses(command));
+    const view = page("/providers");
+    try {
+      await act(async () => {});
+      expect(screen.getByText("Checking…")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByText("Could not load provider check status.")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      fireEvent.click(screen.getByText("Check details"));
+      expect(screen.getByText("Could not connect.")).toBeVisible();
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+  it("reports failure to reload status after a check", async () => {
+    let calls = 0;
+    const connected = { providerId: "p1", state: "passed", checkedAt: "2026-01-01T10:00:00Z", httpStatus: null, detail: null };
+    invoke.mockImplementation(command => command === "list_provider_statuses" ? (++calls === 1 ? Promise.resolve([connected]) : Promise.reject(new Error("offline"))) : command === "check_provider_status" ? Promise.resolve({}) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    await screen.findByText("Available");
+    await user.click(screen.getByRole("button", { name: "Check OpenAI now" }));
+    expect(await screen.findByText("Could not load provider check status.")).toBeInTheDocument();
   });
   it("configures Ollama without an API key", async () => {
     const ollama={...provider,id:"ollama",name:"Ollama",kind:"ollama",baseUrl:"http://localhost:11434/v1",defaultModel:"llama3.2",hasSecret:false}; invoke.mockImplementation((command:string)=>command==="list_providers"?Promise.resolve([ollama]):command==="list_provider_models"?Promise.resolve(["gemma3","llama3.2"]):responses(command)); const user=userEvent.setup(); page("/providers"); expect(await screen.findByText("Local")).toBeInTheDocument(); await user.click(screen.getByText("Add provider")); await user.selectOptions(screen.getByLabelText("Provider type"),"ollama"); expect(screen.getByLabelText("Display name")).toHaveValue("Ollama"); expect(screen.getByDisplayValue("http://localhost:11434/v1")).toBeInTheDocument(); expect(screen.getByDisplayValue("llama3.2")).toBeInTheDocument(); expect(screen.getByLabelText("API key")).not.toBeRequired(); expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder","Optional"); await user.click(screen.getByText("Load models")); await waitFor(()=>expect(document.querySelector('datalist option[value="gemma3"]')).toBeInTheDocument()); await user.click(screen.getByText("Save provider")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_provider",expect.objectContaining({provider:expect.objectContaining({kind:"ollama",name:"Ollama",defaultModel:"llama3.2"})})));
