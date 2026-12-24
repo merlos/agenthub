@@ -49,5 +49,3 @@ sha2 = "0.10"
 tempfile = "3"
 tauri-plugin-dialog = "2"
 
-[dev-dependencies]
-filetime = "0.2"

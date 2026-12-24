@@ -198,8 +198,13 @@ mod tests {
         fs::create_dir_all(&logs).unwrap();
         fs::write(logs.join("one.jsonl"), "old log").unwrap();
         fs::write(logs.join("other.txt"), "ignore").unwrap();
-        let time = filetime::FileTime::from_unix_time(1_000_000, 0);
-        filetime::set_file_mtime(logs.join("one.jsonl"), time).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        OpenOptions::new()
+            .write(true)
+            .open(logs.join("one.jsonl"))
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(time))
+            .unwrap();
         fs::create_dir_all(new.join("conversations")).unwrap();
         fs::write(new.join("conversations/existing.jsonl"), "new log").unwrap();
         fs::write(logs.join("existing.jsonl"), "legacy log").unwrap();
@@ -209,9 +214,10 @@ mod tests {
             "old log"
         );
         assert_eq!(
-            filetime::FileTime::from_last_modification_time(
-                &fs::metadata(new.join("conversations/one.jsonl")).unwrap()
-            ),
+            fs::metadata(new.join("conversations/one.jsonl"))
+                .unwrap()
+                .modified()
+                .unwrap(),
             time
         );
         assert_eq!(

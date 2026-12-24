@@ -192,8 +192,13 @@ mod tests {
 
         let old = directory.path().join("old.jsonl");
         fs::write(&old, "old").unwrap();
-        let old_time = filetime::FileTime::from_unix_time(1, 0);
-        filetime::set_file_mtime(&old, old_time).unwrap();
+        let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old_time))
+            .unwrap();
         fs::write(directory.path().join("keep.txt"), "keep").unwrap();
         logger.prune().unwrap();
         assert!(!old.exists());
