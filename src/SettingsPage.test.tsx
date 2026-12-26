@@ -6,7 +6,7 @@ import { api } from "./api";
 
 vi.mock("./api", () => ({ api: { settings: vi.fn(), saveSettings: vi.fn(), chooseDirectory: vi.fn() } }));
 const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
-const snapshot = { configPath: "/config.toml", defaultConversationLogPath: "/default", statisticsDirectory: "/data/agenthub", saved: values, active: values, revision: "one" };
+const snapshot = { configPath: "/config.toml", profileId: "default", savedDataDirectory: "/data/agenthub", defaultConversationLogPath: "/default", statisticsDirectory: "/data/agenthub", saved: values, active: values, revision: "one" };
 
 describe("settings", () => {
   beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.settings).mockResolvedValue(snapshot); vi.mocked(api.chooseDirectory).mockResolvedValue(null); });
@@ -20,6 +20,9 @@ describe("settings", () => {
     expect(screen.getByText(/Local models generally need longer timeouts/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Statistics", level: 2 })).toBeInTheDocument();
     expect(screen.getByText("/data/agenthub")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Active profile" })).toBeInTheDocument();
+    expect(screen.getByText("default")).toBeInTheDocument();
+    expect(screen.queryByText("Data folder change requires restart.")).not.toBeInTheDocument();
     expect(screen.getByText("agenthub.db")).toBeInTheDocument();
     expect(screen.getByLabelText("Log rotation size")).toHaveValue(500);
     expect(screen.getByRole("heading", { name: "Statistics data retention", level: 3 })).toBeInTheDocument();
@@ -44,6 +47,14 @@ describe("settings", () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith("one", expect.objectContaining({ requestTimeoutSeconds: 3600, autoCheckAvailability: false })));
     expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
     expect(screen.getByText("Currently active settings")).toBeInTheDocument();
+  });
+  it("shows the active profile and a manually changed storage destination", async () => {
+    vi.mocked(api.settings).mockResolvedValue({ ...snapshot, profileId: "work-identity", savedDataDirectory: "/data/new-profile" });
+    render(<SettingsPage/>);
+    expect(await screen.findByText("work-identity")).toBeInTheDocument();
+    expect(screen.getByText("Data folder change requires restart.")).toBeInTheDocument();
+    expect(screen.getByText("/data/new-profile")).toBeInTheDocument();
+    expect(screen.getByText("/data/agenthub")).toBeInTheDocument();
   });
   it("requires confirmation for logging and shorter retention", async () => {
     const user = userEvent.setup(); const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);

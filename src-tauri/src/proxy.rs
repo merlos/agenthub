@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 struct HandlerState {
     app_id: String,
+    credential_service: String,
     db: Arc<Database>,
     client: reqwest::Client,
     conversations: ConversationLogger,
@@ -344,8 +345,8 @@ async fn rewrite_model(
     Ok((Value::Null, encoded))
 }
 
-fn provider_key(provider: &Provider) -> Result<String, ProxyError> {
-    let key = provider_secret(&provider.id).unwrap_or_default();
+fn provider_key(service: &str, provider: &Provider) -> Result<String, ProxyError> {
+    let key = crate::provider_secret(service, &provider.id).unwrap_or_default();
     if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
         return Err(ProxyError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -358,6 +359,7 @@ fn provider_key(provider: &Provider) -> Result<String, ProxyError> {
 
 pub struct ProxyManager {
     db: Arc<Database>,
+    credential_service: String,
     config: Config,
     data_directory: std::path::PathBuf,
     servers: Mutex<HashMap<String, ServerHandle>>,
@@ -373,7 +375,7 @@ struct ServerHandle {
 impl ProxyManager {
     #[cfg(test)]
     pub fn new(db: Arc<Database>, config: Config, data_directory: &Path) -> Self {
-        Self::with_terminal_log(db, config, data_directory, false)
+        Self::with_terminal_log(db, config, data_directory, false, "agenthub".into())
     }
 
     pub fn with_terminal_log(
@@ -381,9 +383,11 @@ impl ProxyManager {
         config: Config,
         data_directory: &Path,
         terminal_log: bool,
+        credential_service: String,
     ) -> Self {
         Self {
             db,
+            credential_service,
             config,
             data_directory: data_directory.to_path_buf(),
             servers: Mutex::new(HashMap::new()),
@@ -452,6 +456,7 @@ impl ProxyManager {
         let token = CancellationToken::new();
         let state = HandlerState {
             app_id: application.id.clone(),
+            credential_service: self.credential_service.clone(),
             db: self.db.clone(),
             client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(
@@ -681,7 +686,7 @@ async fn forward_inner(
                 scoped.model_access = policy.model_access;
                 scoped.allowed_models = policy.allowed_models.clone();
                 async move {
-                    let key = provider_key(provider)?;
+                    let key = provider_key(&state.credential_service, provider)?;
                     let models = enabled_models(state, &scoped, provider, &key).await?;
                     Ok::<_, ProxyError>(models.into_iter().map(|model| json!({
                         "id": if multiple { format!("{}/{}", provider.prefix, model) } else { model },
@@ -780,7 +785,7 @@ async fn forward_inner(
     if let Some(trace) = &state.trace {
         trace.route(Some(&provider.name), "");
     }
-    let key = provider_secret(&provider.id).unwrap_or_default();
+    let key = crate::provider_secret(&state.credential_service, &provider.id).unwrap_or_default();
     if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
         record(
             state,
@@ -1601,13 +1606,6 @@ fn update_usage(
     }
 }
 
-fn provider_secret(id: &str) -> Option<String> {
-    keyring::Entry::new("agenthub", id)
-        .ok()?
-        .get_password()
-        .ok()
-}
-
 fn internal(_error: impl std::fmt::Display) -> ProxyError {
     ProxyError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1830,6 +1828,7 @@ mod tests {
         let state = HandlerState {
             app_id: application.id.clone(),
             db: db.clone(),
+            credential_service: "agenthub".into(),
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),
@@ -2232,9 +2231,11 @@ mod tests {
             route_model(&[], "shared", false).unwrap_err().kind,
             "provider_unavailable"
         );
-        assert!(provider_key(&first).unwrap().is_empty());
+        assert!(provider_key("agenthub", &first).unwrap().is_empty());
         assert_eq!(
-            provider_key(&provider("openai")).unwrap_err().kind,
+            provider_key("agenthub", &provider("openai"))
+                .unwrap_err()
+                .kind,
             "provider_unavailable"
         );
     }
@@ -2362,6 +2363,7 @@ mod tests {
         let state = HandlerState {
             app_id: app.id.clone(),
             db: db.clone(),
+            credential_service: "agenthub".into(),
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),

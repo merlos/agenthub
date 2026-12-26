@@ -14,6 +14,19 @@ and run `agenthub --headless` as the same user. The gateway runs in the foregrou
 and prints request metadata; press Ctrl+C to stop it. Provider credentials still
 require access to the user's OS keyring. See the [headless guide](https://merlos.github.io/agenthub/docs/reference/headless/) for limitations and service considerations.
 
+## Use a custom configuration
+
+Use `--config` to select an existing TOML file for the desktop or headless mode:
+
+```sh
+agenthub --config /path/to/config.toml
+agenthub --headless --config /path/to/config.toml
+```
+
+Without this option, Agenthub uses its default configuration.
+Set `storage.data_directory` in the selected config to define specific providers.
+See the [configuration guide](https://merlos.github.io/agenthub/docs/reference/configuration/) for details.
+
 ## Development
 
 Requirements: a supported Node.js release (22.12+, 24, or 26+), Rust stable, and the [Tauri 2 system

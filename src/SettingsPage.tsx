@@ -21,6 +21,7 @@ export default function SettingsPage() {
   const change = <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => setForm(current => ({ ...current!, [key]: value }));
   const dirty = Boolean(form && snapshot && !equal(form, snapshot.saved));
   const pending = Boolean(snapshot && !equal(snapshot.active, snapshot.saved));
+  const storagePending = Boolean(snapshot && snapshot.savedDataDirectory !== snapshot.statisticsDirectory);
   const save = async (snapshot: Settings, form: SettingsValues) => {
     if (form.portStart > form.portEnd) { setError("The first port must not exceed the last port."); return; }
     if (!snapshot.saved.logConversations && form.logConversations && !confirm("Log prompts and conversations after restart? Prompts and responses may contain sensitive information and will be saved to disk.")) return;
@@ -40,6 +41,8 @@ export default function SettingsPage() {
     {message && <p role="status" className="settings-status">{message}</p>}
     {!form || !snapshot ? <button className="secondary" disabled={busy} onClick={() => void load()}>{busy ? "Loading…" : "Reload settings"}</button> : <form className="settings-form" onSubmit={event => { event.preventDefault(); void save(snapshot, form); }}>
       <section className="settings-card"><h2>Configuration file</h2><p>Changes are saved to this file; comments and other settings are preserved.</p><code>{snapshot.configPath}</code><p>Agenthub accepts connections from this computer only.</p>
+        <h3>Active profile</h3><code>{snapshot.profileId}</code><p>The data folder selects the profile. To change it, edit <code>storage.data_directory</code> in this configuration file and restart with the same <code>--config</code> option. Settings continues to edit this file, not the new profile's database.</p>
+        {storagePending && <div className="instruction"><strong>Data folder change requires restart.</strong> The next launch will use <code>{snapshot.savedDataDirectory}</code>. Existing data and credentials are not moved automatically.</div>}
         {pending && <div className="instruction"><strong>Restart required.</strong> The saved settings differ from those currently active. Automatic provider checks are currently {snapshot.active.autoCheckAvailability ? "enabled" : "disabled"}; conversation logging is {snapshot.active.logConversations ? "enabled" : "disabled"}.</div>}
       </section>
       <section className="settings-card"><h2>Server</h2>
@@ -63,6 +66,7 @@ export default function SettingsPage() {
       </section>
       <section className="settings-card"><h2>Statistics</h2>
         <h3>Statistics folder</h3><p>Statistics and application and provider settings are stored in the <code>agenthub.db</code> database in this folder.</p><code className="settings-path">{snapshot.statisticsDirectory}</code>
+        <p>This is the active data folder. It also holds the profile identity, instance lock, and default conversation logs.</p>
         <h3>Statistics data retention</h3>
         <label htmlFor="statistics-retention">How many days should statistics be kept?</label><div className="settings-number"><input id="statistics-retention" type="number" required min="0" max="1000000" step="1" value={form.requestMetadataDays} aria-describedby="statistics-retention-unit statistics-retention-help" onChange={e => change("requestMetadataDays", e.target.valueAsNumber)}/><span id="statistics-retention-unit">days</span></div>
         <p id="statistics-retention-help">0 means unlimited. Shorter retention can permanently delete older statistics at the next startup.</p>

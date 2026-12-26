@@ -81,7 +81,7 @@ export function createDemoApi(onboarding = false): AgenthubApi {
   const activeSettings: SettingsValues = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 90 };
   let savedSettings = copy(activeSettings);
   let settingsRevision = 0;
-  const settingsSnapshot = () => ({ configPath: "~/.config/agenthub-demo/config.toml", defaultConversationLogPath: "~/.agenthub-demo/conversations", statisticsDirectory: "~/.agenthub-demo", active: copy(activeSettings), saved: copy(savedSettings), revision: String(settingsRevision) });
+  const settingsSnapshot = () => ({ configPath: "~/.config/agenthub-demo/config.toml", profileId: "default", savedDataDirectory: "~/.agenthub-demo", defaultConversationLogPath: "~/.agenthub-demo/conversations", statisticsDirectory: "~/.agenthub-demo", active: copy(activeSettings), saved: copy(savedSettings), revision: String(settingsRevision) });
   const emptySummary = { requests: 0, tokensIn: 0, tokensOut: 0, totalTokens: 0, averageTokens: 0, averageTokensPerSecond: 0 };
   const dashboard: DashboardStats = onboarding ? {
     requests: 0, successRate: 0, tokensIn: 0, tokensOut: 0, averageDurationMs: 0, p95DurationMs: 0, providerTokens: [], daily: [], recent: [],

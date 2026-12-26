@@ -12,6 +12,17 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 | `config.toml` in the platform configuration directory | Advanced server, privacy, and retention settings |
 | `~/.agenthub/conversations/*.jsonl` | Optional request and response bodies (unless a custom folder is configured) |
 | `~/.agenthub/provider-checks/*.jsonl` | Sanitized metadata for failed provider checks |
+| `<data folder>/.profile-id` and `agenthub.lock` | Persistent profile identity and exclusive process lock |
+
+The paths above are defaults. `--config /path/to/config.toml` selects a different settings file; its optional `[storage] data_directory` selects the exact data folder for a profile. Database and default logs live in that folder. See [Configuration](../configuration/) for path resolution and startup behavior.
+
+## Profile identities and backups
+
+New custom folders receive a generated UUID in `.profile-id`, which selects a separate OS-keyring namespace. Default storage preserves existing credentials in the `agenthub` namespace. Moving the whole data folder preserves its identity and credential namespace; credentials themselves remain in the OS keyring and are not included in a filesystem backup. Transferring data to another machine may require re-entering provider credentials.
+
+Back up the identity together with the database, while Agenthub is stopped or using a consistent SQLite backup. Do not delete or regenerate `.profile-id`. A custom folder with a database but no identity is rejected; restore the original marker. Invalid or symlinked identity files are also rejected.
+
+Copying a whole folder copies its identity and therefore shares its credential namespace; it does **not** create an independent clone. For an independent profile, select a new empty folder and configure providers and applications there. Two configs using the same data folder share everything and cannot run simultaneously. Separate folders can run together, but actual listener ports and custom conversation-log directories must not overlap. Profiles are not a security boundary against other processes running as the same OS user.
 
 Request and response bodies are never written to SQLite. Conversation logging must be explicitly enabled in Settings or `config.toml` and writes rotating JSONL files that can contain sensitive information. Enabling or disabling it takes effect after restart. Choose a dedicated conversation-log directory: retention cleanup considers all `.jsonl` files there and may permanently delete older files.
 
@@ -21,6 +32,6 @@ Failed provider checks write a separate, automatically rotated diagnostic log un
 
 Streaming bodies are captured only when conversation logging is enabled. Non-UTF-8 bodies, such as generated audio, are represented as base64 records.
 
-When upgrading, quit all older Agenthub instances first. If the new database does not already exist, Agenthub copies a SQLite snapshot of the old database from the configuration directory. Regular `.jsonl` files from the default log directory are copied once without overwriting existing files; symlinks are not copied, and custom log directories are unchanged. Originals remain in the old location, including any sensitive logs, and are not subject to cleanup in the new directory. If a filename already exists in the new directory, the old file remains only in the old location. Check both locations before manually removing old data.
+When upgrading, quit all older Agenthub instances first. Legacy migration runs only when using the original default data location (`~/.agenthub`), never for new custom folders. If the new database does not already exist, Agenthub copies a SQLite snapshot of the old database from the platform-default configuration directory, not the selected config's parent. Regular `.jsonl` files from the default log directory are copied once without overwriting existing files; symlinks are not copied, and custom log directories are unchanged. Originals remain in the old location, including any sensitive logs, and are not subject to cleanup in the new directory. If a filename already exists in the new directory, the old file remains only in the old location. Check both locations before manually removing old data.
 
 Provider secrets must never appear in SQLite, TOML, logs, frontend state, or command responses.

@@ -27,6 +27,53 @@ alter the application UI or regular screenshot captures.
 The installed application version appears at the bottom of the sidebar. Run
 `agenthub --version` to print the version without starting the desktop app.
 
+## Configuration selection and folder-based profiles
+
+`agenthub --config /path/to/config.toml` launches the desktop with an existing
+TOML file; `agenthub --headless --config /path/to/config.toml` uses the same file
+without the desktop. The flags can appear in either order. Relative config paths
+resolve against the launch working directory. An explicitly selected file must
+exist and be readable and valid; there is no fallback or merge with the default.
+Without the flag, Agenthub continues to create/load the platform-default file.
+Help/version are standalone options. Invalid arguments exit with status 2;
+headless startup errors exit with status 1.
+
+The optional, file-only setting `[storage] data_directory = "/path/to/data"`
+selects the exact data folder, without appending a profile name or `profiles/`
+subfolder. Relative data paths resolve against the selected config file's
+directory; an empty value is invalid. Paths are literal: `~` and environment
+variables are not expanded. Without this setting, storage remains `~/.agenthub`.
+The data folder is the profile: it contains a separate `agenthub.db`, default
+conversation and provider-check logs, `agenthub.lock`, and a persistent
+`.profile-id`. Missing folders are created with private directory permissions
+where supported. Prefer local filesystems over network shares or cloud-synced
+folders. New profiles start empty; configure providers and applications in the
+desktop before running them headless.
+
+Custom folders get a generated UUID identity and a corresponding OS-keyring
+namespace. Existing default storage retains the `agenthub` credential namespace.
+The identity moves with the whole folder; changing the configured path alone
+does not move data or credentials. A copied folder retains the original identity
+and therefore shares its credential namespace; copying is not an independent
+clone. Use a new empty folder and configure credentials for an independent profile.
+Do not delete or regenerate `.profile-id`; a custom folder with a database but
+no identity is rejected. A symlinked or malformed identity is rejected as well.
+An existing default folder may acquire its backward-compatible identity on upgrade.
+
+Two configs selecting the same folder share the profile and instance lock,
+including through directory symlinks. Different folders can run simultaneously,
+but listener ports and custom conversation-log directories must not overlap.
+Port ranges only affect new allocations, not already stored application ports.
+Profiles are not an OS-user security boundary. Legacy database/log migration is
+limited to the original default data location, never a new custom folder.
+Older versions may ignore `[storage]`; profile configs require a supporting version.
+
+Settings shows the active profile identity, config path, active data folder, and
+a pending destination if the file's storage setting is edited manually. Storage
+selection is not editable in the UI and never switches the live database.
+Settings saves still target the selected config and preserve storage settings.
+Restart with the same `--config` option to apply changes; no hot reload is provided.
+
 ## Headless operation
 
 `agenthub --headless` runs the existing gateway configuration in the foreground
@@ -37,7 +84,8 @@ session or service must have access to that user's unlocked keyring. No CLI
 for setup or management is provided. Changes require restarting the process.
 
 Only one current-version desktop or headless instance can hold the data-directory
-instance lock. Quit older versions too; they do not participate in this lock.
+instance lock. Different data folders allow simultaneous profiles, provided their
+actual listener ports do not overlap. Quit older versions too; they do not participate in this lock.
 Headless startup exits nonzero if there are no enabled applications or any enabled
 listener fails to start; already-started listeners are closed. Enabled endpoints
 are listed without keys. Ctrl+C and Unix SIGTERM initiate graceful shutdown, with
@@ -324,10 +372,11 @@ must be normalized before saving in Settings. An empty
 `conversation_log_directory` uses the default directory. The directory is created
 on logging and its writability is not checked when settings are saved.
 
-- `config.toml` in the platform configuration directory: server, privacy, and retention settings
-- `~/.agenthub/agenthub.db`: provider metadata, applications, and request statistics
-- `~/.agenthub/conversations/*.jsonl`: optional conversation logs unless a custom directory is set
-- OS keyring: provider API credentials
+- Selected `config.toml` (platform configuration directory by default): storage, server, privacy, and retention settings
+- `<data folder>/agenthub.db` (`~/.agenthub` by default): provider metadata, applications, and request statistics
+- `<data folder>/conversations/*.jsonl`: optional conversation logs unless a custom directory is set
+- `<data folder>/.profile-id` and `agenthub.lock`: persistent profile identity and exclusive instance lock
+- OS keyring: provider API credentials, namespaced by the folder's identity
 
 On upgrade, users should quit all old instances first. If the new database does
 not exist, a SQLite snapshot (including committed WAL data) is copied from the
