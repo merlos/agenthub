@@ -132,6 +132,8 @@ export interface SettingsValues {
 
 export interface Settings {
   configPath: string;
+  profileId: string;
+  savedDataDirectory: string;
   defaultConversationLogPath: string;
   statisticsDirectory: string;
   saved: SettingsValues;

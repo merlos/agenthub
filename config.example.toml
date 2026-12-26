@@ -1,3 +1,9 @@
+[storage]
+# Optional: the exact data folder for an independent profile.
+# Relative paths resolve against this configuration file's directory.
+# Omit to retain the existing ~/.agenthub data and credentials.
+# data_directory = "/path/to/agenthub-work"
+
 [server]
 # Loopback is intentional. Do not expose provider access to the network.
 bind = "127.0.0.1"
@@ -8,5 +14,5 @@ port_end = 43999
 request_timeout_seconds = 1800
 
 [privacy]
-# WARNING: when true, complete prompts and responses are stored in agenthub.db.
+# WARNING: when true, complete prompts and responses are stored in rotating JSONL logs.
 log_conversations = false

@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Advanced server, privacy, and retention settings.
+description: Configuration selection, folder-based profiles, and advanced settings.
 ---
 
 import DocScreenshot from "../../../../components/DocScreenshot.astro";
@@ -8,6 +8,32 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 Agenthub creates `~/.config/agenthub/config.toml` on Linux. macOS and Windows use their platform configuration directory. Use Settings to edit the options below, except the loopback bind address, or edit the file manually. Restart Agenthub for changes to take effect. Settings shows the saved and active values when they differ, including whether conversation logging is still active.
 
 Settings preserves comments and unrelated configuration. If it detects an external change, reload the file before saving. Saves use atomic replacement, but cannot eliminate a race with a non-cooperating text editor. Symlinked config files must be edited manually.
+
+## Select a configuration
+
+```sh
+agenthub --config /path/to/work.toml
+agenthub --headless --config /path/to/work.toml
+```
+
+The selected file must already exist and be readable and valid. It replaces, rather than merges with, the default configuration; errors never fall back to defaults. Relative config paths resolve against the launch working directory. Without `--config`, the existing default location and automatic creation are unchanged. `--headless` and `--config` can appear in either order; `--help` and `--version` are standalone commands.
+
+## Folder-based profiles
+
+Add this file-only setting to select an independent data folder:
+
+```toml
+[storage]
+data_directory = "/mnt/data/agenthub-work"
+```
+
+This is the **exact folder**, with no profile-name suffix or `profiles/` subfolder. Omit the setting to use `~/.agenthub`; an empty value is invalid. Relative paths resolve against the selected configuration file's directory. Paths are literal: `~` and environment variables are not expanded.
+
+Each folder has its own providers, applications, application keys, statistics, default logs, and instance lock. A new folder starts empty: configure it using the desktop with the same `--config` option before running headless. Agenthub creates missing folders with private directory permissions where supported. Use local storage rather than network shares or cloud-synced folders.
+
+Settings displays the active profile identity and data folder. Edit `storage.data_directory` manually and restart with the same `--config` flag to switch folders. A pending destination is shown separately from the active folder. Changes do not move existing data or credentials, and Settings never changes the live database.
+
+See [Privacy and storage](../privacy-and-storage/) for identity, backups, credential isolation, and migration limitations. Older Agenthub versions may ignore this setting and use default storage; profile configs require a supporting version.
 
 <DocScreenshot name="settings" alt="Settings page showing server, configuration, and privacy options" caption="Settings explains each option and shows the configuration file location. The demo path is not your installed application's path." />
 
@@ -36,8 +62,8 @@ The bind address must remain loopback and is not editable in Settings. The port 
 
 ## Privacy
 
-Conversation logging is disabled by default. Its directory, retention, and rotation size apply only after logging is enabled. Choose a directory using Browse or enter a path manually; an empty path uses `~/.agenthub/conversations/`. The default rotation size is 500 MB; existing explicitly configured sizes are unchanged. Relative paths resolve from Agenthub's working directory. Changing the directory does not move existing logs. Agenthub creates the folder when logging; ensure the path is writable, as it is not checked when saving. Use a dedicated folder: cleanup considers all `.jsonl` files in it when a conversation is logged. Zero retention means unlimited; shorter retention can permanently delete older logs. Retention is limited to 1,000,000 days, and rotation size must be 1–1,000,000 MB. Individual entries may exceed the rotation size.
+Conversation logging is disabled by default. Its directory, retention, and rotation size apply only after logging is enabled. Choose a directory using Browse or enter a path manually; an empty path uses `<data folder>/conversations/` (`~/.agenthub/conversations/` by default). The default rotation size is 500 MB; existing explicitly configured sizes are unchanged. Unlike `storage.data_directory`, relative conversation-log paths resolve from Agenthub's working directory. Changing the directory does not move existing logs. Agenthub creates the folder when logging; ensure the path is writable, as it is not checked when saving. Use a dedicated folder: cleanup considers all `.jsonl` files in it when a conversation is logged. Zero retention means unlimited; shorter retention can permanently delete older logs. Retention is limited to 1,000,000 days, and rotation size must be 1–1,000,000 MB. Individual entries may exceed the rotation size.
 
 ## Retention
 
-Statistics data retention controls how long request metadata is kept in `~/.agenthub/agenthub.db`. Set it to zero for unlimited retention; the maximum is 1,000,000 days. Cleanup runs at startup, and shorter retention can permanently delete older statistics.
+Statistics data retention controls how long request metadata is kept in the active data folder's `agenthub.db`. Set it to zero for unlimited retention; the maximum is 1,000,000 days. Cleanup runs at startup, and shorter retention can permanently delete older statistics.

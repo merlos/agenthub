@@ -1,19 +1,20 @@
+mod cli;
+
 fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [] => agenthub_lib::run(),
-        [arg] if arg == "--version" => println!("agenthub {}", env!("CARGO_PKG_VERSION")),
-        [arg] if arg == "--help" || arg == "-h" => {
-            println!("Usage: agenthub [--headless | --version | --help]")
+    match cli::parse(std::env::args_os().skip(1)) {
+        Ok(cli::Command::Desktop(path)) => agenthub_lib::run(path),
+        Ok(cli::Command::Version) => println!("agenthub {}", env!("CARGO_PKG_VERSION")),
+        Ok(cli::Command::Help) => {
+            println!("{}\n\n--config <path>  Load an existing TOML configuration file\n--headless       Run the gateway without the desktop interface", cli::USAGE)
         }
-        [arg] if arg == "--headless" => {
-            if let Err(error) = agenthub_lib::run_headless() {
+        Ok(cli::Command::Headless(path)) => {
+            if let Err(error) = agenthub_lib::run_headless(path) {
                 eprintln!("Agenthub: {error:#}");
                 std::process::exit(1);
             }
         }
-        _ => {
-            eprintln!("Usage: agenthub [--headless | --version | --help]");
+        Err(error) => {
+            eprintln!("{error}\n{}", cli::USAGE);
             std::process::exit(2);
         }
     }

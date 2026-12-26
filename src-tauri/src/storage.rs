@@ -1,3 +1,4 @@
+use crate::config::Config;
 use anyhow::Context;
 use rusqlite::{params, Connection, OpenFlags};
 use std::{
@@ -22,6 +23,90 @@ pub fn create_data_dir(data_dir: &Path) -> anyhow::Result<()> {
     }
     builder.create(data_dir)?;
     Ok(())
+}
+
+pub fn resolve_data_directory(config: &Config, config_path: &Path, default: &Path) -> PathBuf {
+    match config.storage.data_directory.as_deref() {
+        None => default.to_path_buf(),
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => config_path.parent().unwrap_or(Path::new(".")).join(path),
+    }
+}
+
+#[derive(Debug)]
+pub struct Profile {
+    pub directory: PathBuf,
+    pub id: String,
+    pub credential_service: String,
+    pub lock: File,
+    pub is_default_location: bool,
+}
+
+/// Identity travels with the folder, rather than depending on its name or path.
+/// Callers keep the returned lock alive for the entire process.
+pub fn open_profile(directory: &Path, default_directory: &Path) -> anyhow::Result<Profile> {
+    create_data_dir(directory).context("Could not create the Agenthub data directory")?;
+    let directory =
+        fs::canonicalize(directory).context("Could not resolve the Agenthub data directory")?;
+    let is_default_location =
+        fs::canonicalize(default_directory).is_ok_and(|default| default == directory);
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("agenthub.lock"))
+        .context("Could not open the Agenthub instance lock")?;
+    lock.try_lock().context("Could not acquire the Agenthub instance lock (another instance may be running in this data folder)")?;
+    let id = profile_identity(&directory, is_default_location)?;
+    let credential_service = credential_service(&id);
+    Ok(Profile {
+        directory,
+        id,
+        credential_service,
+        lock,
+        is_default_location,
+    })
+}
+
+pub fn credential_service(id: &str) -> String {
+    if id == "default" {
+        "agenthub".into()
+    } else {
+        format!("agenthub.profile.{id}")
+    }
+}
+
+fn profile_identity(directory: &Path, default_location: bool) -> anyhow::Result<String> {
+    let path = directory.join(".profile-id");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.file_type().is_file(),
+                "Agenthub profile identity must be a regular file"
+            );
+            let text =
+                fs::read_to_string(&path).context("Could not read Agenthub profile identity")?;
+            let id = text.trim();
+            anyhow::ensure!(id == "default" || uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id), "Invalid Agenthub profile identity; restore the original .profile-id file rather than regenerating it");
+            Ok(id.into())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            anyhow::ensure!(default_location || !directory.join("agenthub.db").exists(), "Data folder contains a database but no .profile-id; restore its original identity or select a new empty folder");
+            let id = if default_location {
+                "default".into()
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            };
+            let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+            use std::io::Write;
+            writeln!(temp, "{id}")?;
+            temp.as_file().sync_all()?;
+            temp.persist_noclobber(path)
+                .context("Could not save Agenthub profile identity")?;
+            Ok(id)
+        }
+        Err(error) => Err(error).context("Could not inspect Agenthub profile identity"),
+    }
 }
 
 /// Copies legacy data without deleting or overwriting anything. The database is
@@ -108,6 +193,108 @@ fn migrate_logs(source: &Path, data_dir: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_storage_relative_to_configuration_not_working_directory() {
+        let mut config = Config::default();
+        let path = Path::new("/configs/work.toml");
+        let default = Path::new("/data/default");
+        assert_eq!(resolve_data_directory(&config, path, default), default);
+        config.storage.data_directory = Some(PathBuf::from("work"));
+        assert_eq!(
+            resolve_data_directory(&config, path, default),
+            Path::new("/configs/work")
+        );
+        config.storage.data_directory = Some(PathBuf::from("/custom/work"));
+        assert_eq!(
+            resolve_data_directory(&config, path, default),
+            Path::new("/custom/work")
+        );
+    }
+
+    #[test]
+    fn separates_profiles_and_locks_and_preserves_identity_when_moved() {
+        let d = tempfile::tempdir().unwrap();
+        let default = d.path().join("default");
+        let work = d.path().join("work");
+        let first = open_profile(&work, &default).unwrap();
+        assert!(!first.is_default_location);
+        assert_eq!(
+            first.credential_service,
+            format!("agenthub.profile.{}", first.id)
+        );
+        assert!(open_profile(&work, &default).is_err());
+        let second = open_profile(&d.path().join("personal"), &default).unwrap();
+        assert_ne!(first.id, second.id);
+        let original_id = first.id.clone();
+        drop(first);
+        let moved = d.path().join("moved");
+        fs::rename(work, &moved).unwrap();
+        assert_eq!(open_profile(&moved, &default).unwrap().id, original_id);
+    }
+
+    #[test]
+    fn default_identity_keeps_legacy_credentials_even_after_move() {
+        let d = tempfile::tempdir().unwrap();
+        let default = d.path().join("default");
+        let profile = open_profile(&default, &default).unwrap();
+        assert!(profile.is_default_location);
+        assert_eq!(profile.id, "default");
+        assert_eq!(profile.credential_service, "agenthub");
+        drop(profile);
+        let moved = d.path().join("moved");
+        fs::rename(&default, &moved).unwrap();
+        let profile = open_profile(&moved, &default).unwrap();
+        assert_eq!(profile.credential_service, "agenthub");
+        assert!(!profile.is_default_location);
+    }
+
+    #[test]
+    fn rejects_invalid_identity_and_inaccessible_data_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(".profile-id");
+        for text in ["", "invalid", "../other", "DEFAULT"] {
+            fs::write(&path, text).unwrap();
+            assert!(open_profile(d.path(), &d.path().join("default")).is_err());
+        }
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(open_profile(d.path(), d.path()).is_err());
+        let file = d.path().join("file");
+        fs::write(&file, "").unwrap();
+        assert!(open_profile(&file, d.path()).is_err());
+    }
+
+    #[test]
+    fn does_not_regenerate_a_missing_custom_identity_for_an_existing_database() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("agenthub.db"), "").unwrap();
+        assert!(open_profile(d.path(), &d.path().join("default"))
+            .unwrap_err()
+            .to_string()
+            .contains("no .profile-id"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn aliases_share_lock_and_identity_symlinks_are_rejected() {
+        let d = tempfile::tempdir().unwrap();
+        let default = d.path().join("default");
+        let profile = open_profile(&default, &default).unwrap();
+        let alias = d.path().join("alias");
+        std::os::unix::fs::symlink(&default, &alias).unwrap();
+        assert!(open_profile(&alias, &default).is_err());
+        drop(profile);
+        let aliased = open_profile(&alias, &default).unwrap();
+        assert!(aliased.is_default_location);
+        assert_eq!(aliased.id, "default");
+        drop(aliased);
+        fs::remove_file(default.join(".profile-id")).unwrap();
+        let target = d.path().join("identity");
+        fs::write(&target, "default").unwrap();
+        std::os::unix::fs::symlink(target, default.join(".profile-id")).unwrap();
+        assert!(open_profile(&default, &default).is_err());
+    }
 
     #[test]
     fn copies_sqlite_snapshot_including_wal_and_keeps_original() {

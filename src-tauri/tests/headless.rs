@@ -216,3 +216,108 @@ fn occupied_endpoint_fails_without_remaining_running() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("Could not start endpoint"));
     assert!(std::net::TcpListener::bind(("127.0.0.1", first_port)).is_ok());
 }
+
+#[tokio::test]
+async fn custom_profiles_run_concurrently_with_separate_models_and_statistics() {
+    let home = tempfile::tempdir().unwrap();
+    let work_probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let personal_probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let work_port = work_probe.local_addr().unwrap().port();
+    let personal_port = personal_probe.local_addr().unwrap().port();
+    let mut profiles = Vec::new();
+    for (name, port) in [("work", work_port), ("personal", personal_port)] {
+        let config = home.path().join(format!("{name}.toml"));
+        std::fs::write(&config, format!("[storage]\ndata_directory = '{name}'\n")).unwrap();
+        let empty = command(home.path())
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&empty.stderr).contains("No enabled applications"));
+        let db = Connection::open(home.path().join(name).join("agenthub.db")).unwrap();
+        // Deliberately reuse provider/application IDs across folders.
+        db.execute("INSERT INTO providers(id,name,kind,base_url,default_model,is_default,prefix) VALUES('p',?1,'compatible','http://127.0.0.1:1/v1',?2,1,'local')", params![name, format!("{name}-model")]).unwrap();
+        db.execute("INSERT INTO applications(id,name,port,api_key,provider_id,enabled) VALUES('a',?1,?2,'client-key','p',1)", params![name, port]).unwrap();
+        profiles.push((name, port, config));
+    }
+    drop(work_probe);
+    drop(personal_probe);
+    let mut processes = profiles
+        .iter()
+        .map(|(_, _, config)| {
+            Process(Some(
+                command(home.path())
+                    .arg("--config")
+                    .arg(config)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    let client = reqwest::Client::new();
+    for ((name, port, config), process) in profiles.iter().zip(&mut processes) {
+        let response = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match client
+                    .get(format!("http://127.0.0.1:{port}/v1/models"))
+                    .bearer_auth("client-key")
+                    .send()
+                    .await
+                {
+                    Ok(response) => break response,
+                    Err(_) => {
+                        assert!(
+                            process.0.as_mut().unwrap().try_wait().unwrap().is_none(),
+                            "profile exited before listening"
+                        );
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("profile did not start");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(body["data"][0]["id"], format!("{name}-model"));
+        let duplicate = command(home.path())
+            .arg("--config")
+            .arg(config)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&duplicate.stderr).contains("instance lock"));
+    }
+    assert_ne!(
+        std::fs::read_to_string(home.path().join("work/.profile-id")).unwrap(),
+        std::fs::read_to_string(home.path().join("personal/.profile-id")).unwrap(),
+    );
+    for process in &processes {
+        assert!(Command::new("kill")
+            .args(["-TERM", &process.0.as_ref().unwrap().id().to_string()])
+            .status()
+            .unwrap()
+            .success());
+    }
+    for process in &mut processes {
+        let child = process.0.take().unwrap();
+        let output = tokio::task::spawn_blocking(move || child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    for (name, _, _) in &profiles {
+        let db = Connection::open(home.path().join(name).join("agenthub.db")).unwrap();
+        let requests: i64 = db
+            .query_row("SELECT COUNT(*) FROM requests", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(requests, 1);
+    }
+    assert!(!home.path().join(".agenthub").exists());
+}

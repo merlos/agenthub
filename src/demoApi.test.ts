@@ -68,7 +68,7 @@ describe("demo api", () => {
     expect(await demoApi.applicationStats("demo-opencode")).toMatchObject({ applicationName: "OpenCode", providers: [{ providerName: "OpenAI" }, { providerName: "Anthropic" }] });
     expect(await demoApi.applicationStats("demo-cursor")).toMatchObject({ applicationName: "Cursor", providers: [{ providerName: "Anthropic" }] });
     const settings = await demoApi.settings();
-    expect(settings).toMatchObject({ statisticsDirectory: "~/.agenthub-demo", saved: { logConversations: false, autoCheckAvailability: true, conversationMaxFileMb: 500, requestMetadataDays: 90 } });
+    expect(settings).toMatchObject({ profileId: "default", savedDataDirectory: "~/.agenthub-demo", statisticsDirectory: "~/.agenthub-demo", saved: { logConversations: false, autoCheckAvailability: true, conversationMaxFileMb: 500, requestMetadataDays: 90 } });
     const saved = await demoApi.saveSettings(settings.revision, { ...settings.saved, requestTimeoutSeconds: 2400, autoCheckAvailability: false });
     expect(saved.saved.requestTimeoutSeconds).toBe(2400);
     expect(saved.active.requestTimeoutSeconds).toBe(1800);

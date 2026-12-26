@@ -1,3 +1,4 @@
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,9 +11,17 @@ use toml_edit::{value, DocumentMut, Item};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub storage: Storage,
     pub server: Server,
     pub privacy: Privacy,
     pub retention: Retention,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Storage {
+    /// Relative paths are resolved against the selected configuration's directory.
+    pub data_directory: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,18 +116,47 @@ pub fn config_dir() -> PathBuf {
         .join("agenthub")
 }
 pub fn load(path: &Path) -> anyhow::Result<Config> {
-    if !path.exists() {
-        let config = Config::default();
-        fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
-        fs::write(path, toml::to_string_pretty(&config)?)?;
-        return Ok(config);
+    match fs::read_to_string(path) {
+        Ok(text) => parse_config(&text, path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let config = Config::default();
+            fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+            fs::write(path, toml::to_string_pretty(&config)?)?;
+            Ok(config)
+        }
+        Err(error) => {
+            Err(error).with_context(|| format!("Could not read configuration {}", path.display()))
+        }
     }
-    let config: Config = toml::from_str(&fs::read_to_string(path)?)?;
-    validate(&config)?;
+}
+
+pub fn load_existing(path: &Path) -> anyhow::Result<Config> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("Could not read configuration {}", path.display()))?;
+    parse_config(&text, path)
+}
+
+fn parse_config(text: &str, path: &Path) -> anyhow::Result<Config> {
+    // Do not include TOML excerpts, which could contain sensitive user content.
+    let config: Config = toml::from_str(text).map_err(|_| {
+        anyhow::anyhow!(
+            "Configuration {} is invalid TOML or has invalid values",
+            path.display()
+        )
+    })?;
+    validate(&config).with_context(|| format!("Invalid configuration {}", path.display()))?;
     Ok(config)
 }
 
 fn validate(config: &Config) -> anyhow::Result<()> {
+    if config
+        .storage
+        .data_directory
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        anyhow::bail!("storage.data_directory must not be empty; omit it to use the default");
+    }
     if config.server.bind != "127.0.0.1" && config.server.bind != "::1" {
         anyhow::bail!("server.bind must be a loopback address (127.0.0.1 or ::1)");
     }
@@ -151,7 +189,13 @@ fn revision(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+#[cfg(test)]
 pub fn read_settings(path: &Path) -> anyhow::Result<(SettingsValues, String)> {
+    let (config, revision) = read_snapshot(path)?;
+    Ok((SettingsValues::from(&config), revision))
+}
+
+pub fn read_snapshot(path: &Path) -> anyhow::Result<(Config, String)> {
     let text = fs::read_to_string(path)?;
     let config: Config = toml::from_str(&text).map_err(|_| {
         anyhow::anyhow!(
@@ -159,7 +203,7 @@ pub fn read_settings(path: &Path) -> anyhow::Result<(SettingsValues, String)> {
         )
     })?;
     validate(&config)?;
-    Ok((SettingsValues::from(&config), revision(&text)))
+    Ok((config, revision(&text)))
 }
 
 fn update_item(
@@ -302,6 +346,45 @@ pub fn save_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_config_must_exist_and_does_not_leak_invalid_content() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("missing.toml");
+        assert!(load_existing(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("Could not read"));
+        assert!(!path.exists());
+        fs::write(&path, "credential = 'private-content'\n[broken\n").unwrap();
+        let error = load_existing(&path).unwrap_err().to_string();
+        assert!(error.contains("invalid TOML"));
+        assert!(!error.contains("private-content"));
+        assert!(load_existing(d.path()).is_err());
+        assert!(load(d.path()).is_err());
+        fs::write(&path, "[server]\nbind = '0.0.0.0'\n").unwrap();
+        assert!(load_existing(&path).is_err());
+    }
+
+    #[test]
+    fn storage_selection_is_validated_and_preserved_by_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("config.toml");
+        fs::write(&path, "[storage]\ndata_directory = 'work' # keep\n").unwrap();
+        assert_eq!(
+            load_existing(&path).unwrap().storage.data_directory,
+            Some(PathBuf::from("work"))
+        );
+        let (mut settings, revision) = read_settings(&path).unwrap();
+        settings.port_start = 43200;
+        save_settings(&path, &revision, &settings).unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("data_directory = 'work' # keep"));
+        fs::write(&path, "[storage]\ndata_directory = ''\n").unwrap();
+        assert!(load_existing(&path).is_err());
+        fs::write(&path, "[storage]\ndata_directory = 42\n").unwrap();
+        assert!(load_existing(&path).is_err());
+    }
     #[test]
     fn edits_only_changed_fields_preserving_comments_and_unknown_content() {
         let d = tempfile::tempdir().unwrap();

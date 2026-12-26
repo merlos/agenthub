@@ -11,7 +11,7 @@ const provider = { id: "p1", name: "OpenAI", kind: "openai", prefix: "oai", base
 const application = { id: "a1", name: "OpenCode", port: 43100, apiKey: "ah_1234567890", providerId: "p1", enabled: true };
 const stat = { id: 1, application: "OpenCode", provider: "OpenAI", model: "gpt", endpoint: "/chat/completions", modality: "text", status: 200, tokensIn: 2, tokensOut: 3, accumulatedTokensIn: 12, accumulatedTokensOut: 23, durationMs: 40, requestBytes: 10, responseBytes: 20, errorType: null, createdAt: "2026-01-01T00:00:00Z" };
 const values = { portStart: 43100, portEnd: 43999, requestTimeoutSeconds: 1800, logConversations: false, autoCheckAvailability: true, conversationLogDirectory: null, conversationRetentionDays: 30, conversationMaxFileMb: 500, requestMetadataDays: 0 };
-const settings = (overrides = {}) => ({ configPath: "/home/a/config.toml", defaultConversationLogPath: "/home/a/conversations", statisticsDirectory: "/home/a", revision: "1", saved: { ...values, ...overrides }, active: { ...values, ...overrides } });
+const settings = (overrides = {}) => ({ configPath: "/home/a/config.toml", profileId: "default", savedDataDirectory: "/home/a", defaultConversationLogPath: "/home/a/conversations", statisticsDirectory: "/home/a", revision: "1", saved: { ...values, ...overrides }, active: { ...values, ...overrides } });
 
 function responses(command: string) {
   if (command === "app_version") return Promise.resolve("1.2.3-test");

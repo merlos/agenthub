@@ -25,45 +25,73 @@ struct AppState {
     proxy: Arc<ProxyManager>,
     config_path: std::path::PathBuf,
     data_directory: std::path::PathBuf,
+    default_data_directory: std::path::PathBuf,
+    profile_id: String,
+    credential_service: String,
     config: config::Config,
     settings_lock: std::sync::Mutex<()>,
     provider_statuses: provider_status::ProviderStatuses,
     _instance_lock: std::fs::File,
 }
 
-fn initialize(terminal_log: bool) -> anyhow::Result<AppState> {
+fn initialize(
+    terminal_log: bool,
+    selected_config: Option<std::path::PathBuf>,
+) -> anyhow::Result<AppState> {
     let directory = config::config_dir();
-    let data_directory = storage::data_dir()?;
-    storage::create_data_dir(&data_directory)?;
-    let instance_lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(data_directory.join("agenthub.lock"))?;
-    instance_lock.try_lock().map_err(|error| anyhow::anyhow!("Could not acquire the Agenthub instance lock (another instance may be running): {error}"))?;
-    let config_path = directory.join("config.toml");
-    let config = config::load(&config_path)?;
-    storage::prepare(
+    initialize_at(
+        terminal_log,
+        selected_config,
         &directory,
-        &data_directory,
-        config.privacy.conversation_log_directory.is_none(),
-    )?;
+        &storage::data_dir()?,
+    )
+}
+
+fn initialize_at(
+    terminal_log: bool,
+    selected_config: Option<std::path::PathBuf>,
+    directory: &std::path::Path,
+    default_data_directory: &std::path::Path,
+) -> anyhow::Result<AppState> {
+    let explicit = selected_config.is_some();
+    let config_path =
+        std::path::absolute(selected_config.unwrap_or_else(|| directory.join("config.toml")))?;
+    let config = if explicit {
+        config::load_existing(&config_path)?
+    } else {
+        config::load(&config_path)?
+    };
+    let selected_directory =
+        storage::resolve_data_directory(&config, &config_path, default_data_directory);
+    let profile = storage::open_profile(&selected_directory, default_data_directory)?;
+    let data_directory = profile.directory;
+    if profile.is_default_location {
+        storage::prepare(
+            directory,
+            &data_directory,
+            config.privacy.conversation_log_directory.is_none(),
+        )?;
+    }
     let db = Arc::new(Database::open(&data_directory.join("agenthub.db"))?);
     let proxy = Arc::new(ProxyManager::with_terminal_log(
         db.clone(),
         config.clone(),
         &data_directory,
         terminal_log,
+        profile.credential_service.clone(),
     ));
     Ok(AppState {
         db,
         proxy,
         config_path,
         data_directory,
+        default_data_directory: default_data_directory.to_path_buf(),
+        profile_id: profile.id,
+        credential_service: profile.credential_service,
         config,
         settings_lock: std::sync::Mutex::new(()),
         provider_statuses: provider_status::ProviderStatuses::default(),
-        _instance_lock: instance_lock,
+        _instance_lock: profile.lock,
     })
 }
 
@@ -73,18 +101,15 @@ fn safe_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn has_secret(id: &str) -> bool {
-    keyring::Entry::new("agenthub", id)
-        .ok()
-        .and_then(|entry| entry.get_password().ok())
-        .is_some()
+fn has_secret(service: &str, id: &str) -> bool {
+    provider_secret(service, id).is_some()
 }
 
 #[tauri::command]
 fn list_providers(state: State<AppState>) -> Result<Vec<Provider>> {
     let mut providers = state.db.providers().map_err(safe_error)?;
     for provider in &mut providers {
-        provider.has_secret = has_secret(&provider.id);
+        provider.has_secret = has_secret(&state.credential_service, &provider.id);
     }
     Ok(providers)
 }
@@ -111,7 +136,7 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
     // A key update can succeed even if saving the database row later fails.
     state.provider_statuses.invalidate(&id);
     if let Some(key) = provider.api_key.filter(|key| !key.is_empty()) {
-        keyring::Entry::new("agenthub", &id)
+        keyring::Entry::new(&state.credential_service, &id)
             .map_err(safe_error)?
             .set_password(&key)
             .map_err(safe_error)?;
@@ -124,7 +149,7 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
         default_model: provider.default_model.trim().to_string(),
         prefix: provider.prefix,
         is_default: provider.is_default,
-        has_secret: has_secret(&id),
+        has_secret: has_secret(&state.credential_service, &id),
     };
     state.db.save_provider(&row).map_err(safe_error)?;
     state.proxy.catalog.invalidate(&id);
@@ -134,7 +159,7 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
         .provider(&id)
         .map_err(safe_error)?
         .ok_or_else(|| "Provider was not saved".to_string())?;
-    saved.has_secret = has_secret(&id);
+    saved.has_secret = has_secret(&state.credential_service, &id);
     Ok(saved)
 }
 
@@ -152,7 +177,7 @@ async fn list_provider_models(
         .map(str::to_owned)
         .or_else(|| {
             (!provider.id.is_empty())
-                .then(|| provider_secret(&provider.id))
+                .then(|| provider_secret(&state.credential_service, &provider.id))
                 .flatten()
         })
         .unwrap_or_default();
@@ -201,7 +226,7 @@ async fn check_provider_status(
     let started = std::time::Instant::now();
     let result = match state.db.provider(&id) {
         Ok(Some(provider)) => {
-            let key = provider_secret(&id).unwrap_or_default();
+            let key = provider_secret(&state.credential_service, &id).unwrap_or_default();
             let result = match reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
                 .redirect(reqwest::redirect::Policy::none())
@@ -232,8 +257,8 @@ async fn check_provider_status(
         .ok_or_else(|| "The provider changed while the check was running. Check again.".to_string())
 }
 
-fn provider_secret(id: &str) -> Option<String> {
-    keyring::Entry::new("agenthub", id)
+fn provider_secret(service: &str, id: &str) -> Option<String> {
+    keyring::Entry::new(service, id)
         .ok()
         .and_then(|entry| entry.get_password().ok())
 }
@@ -243,7 +268,7 @@ fn delete_provider(state: State<AppState>, id: String) -> Result<()> {
     state.db.delete_provider(&id).map_err(safe_error)?;
     state.proxy.catalog.invalidate(&id);
     state.provider_statuses.invalidate(&id);
-    if let Ok(entry) = keyring::Entry::new("agenthub", &id) {
+    if let Ok(entry) = keyring::Entry::new(&state.credential_service, &id) {
         let _ = entry.delete_credential();
     }
     Ok(())
@@ -454,6 +479,8 @@ fn set_provider_billing_start_day(state: State<AppState>, id: String, day: u32) 
 #[serde(rename_all = "camelCase")]
 struct Settings {
     config_path: String,
+    profile_id: String,
+    saved_data_directory: String,
     default_conversation_log_path: String,
     statistics_directory: String,
     active: config::SettingsValues,
@@ -462,9 +489,18 @@ struct Settings {
 }
 
 fn settings_snapshot(state: &AppState) -> Result<Settings> {
-    let (saved, revision) = config::read_settings(&state.config_path).map_err(safe_error)?;
+    let (saved_config, revision) = config::read_snapshot(&state.config_path).map_err(safe_error)?;
+    let saved_data_directory = storage::resolve_data_directory(
+        &saved_config,
+        &state.config_path,
+        &state.default_data_directory,
+    );
+    let saved_data_directory =
+        std::fs::canonicalize(&saved_data_directory).unwrap_or(saved_data_directory);
     Ok(Settings {
         config_path: state.config_path.display().to_string(),
+        profile_id: state.profile_id.clone(),
+        saved_data_directory: saved_data_directory.display().to_string(),
         default_conversation_log_path: state
             .data_directory
             .join("conversations")
@@ -472,7 +508,7 @@ fn settings_snapshot(state: &AppState) -> Result<Settings> {
             .to_string(),
         statistics_directory: state.data_directory.display().to_string(),
         active: config::SettingsValues::from(&state.config),
-        saved,
+        saved: config::SettingsValues::from(&saved_config),
         revision,
     })
 }
@@ -553,8 +589,8 @@ fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-pub fn run_headless() -> anyhow::Result<()> {
-    let state = initialize(true)?;
+pub fn run_headless(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let state = initialize(true, config_path)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -596,11 +632,11 @@ async fn shutdown_signal() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn run() {
+pub fn run(config_path: Option<std::path::PathBuf>) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            let state = initialize(false)?;
+        .setup(move |app| {
+            let state = initialize(false, config_path)?;
             let startup = state.proxy.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = startup.start_all_best_effort().await {
@@ -640,6 +676,101 @@ mod tests {
     use super::*;
 
     #[test]
+    fn startup_defaults_preserve_storage_and_profile_and_take_an_exclusive_lock() {
+        let d = tempfile::tempdir().unwrap();
+        let config_directory = d.path().join("config");
+        let data_directory = d.path().join("default");
+        let state = initialize_at(false, None, &config_directory, &data_directory).unwrap();
+        assert_eq!(state.profile_id, "default");
+        assert_eq!(state.credential_service, "agenthub");
+        assert_eq!(
+            state.data_directory,
+            std::fs::canonicalize(&data_directory).unwrap()
+        );
+        assert!(config_directory.join("config.toml").exists());
+        assert!(initialize_at(true, None, &config_directory, &data_directory).is_err());
+        let snapshot = settings_snapshot(&state).unwrap();
+        assert_eq!(snapshot.profile_id, "default");
+        assert_eq!(snapshot.saved_data_directory, snapshot.statistics_directory);
+    }
+
+    #[test]
+    fn explicit_profiles_are_empty_isolated_and_skip_legacy_migration() {
+        let d = tempfile::tempdir().unwrap();
+        let config_directory = d.path().join("config");
+        std::fs::create_dir(&config_directory).unwrap();
+        let default_data = d.path().join("default");
+        // An unrelated neighboring legacy database must never be imported into a new profile.
+        std::fs::write(config_directory.join("agenthub.db"), "not a database").unwrap();
+        let work_config = config_directory.join("work.toml");
+        std::fs::write(&work_config, "[storage]\ndata_directory = '../work'\n[server]\nport_start = 43200\nport_end = 43299\n").unwrap();
+        let work = initialize_at(
+            false,
+            Some(work_config.clone()),
+            &config_directory,
+            &default_data,
+        )
+        .unwrap();
+        assert_eq!(work.config.server.port_start, 43200);
+        assert_eq!(
+            work.data_directory,
+            std::fs::canonicalize(d.path().join("work")).unwrap()
+        );
+        assert!(work.db.providers().unwrap().is_empty());
+        assert!(work.db.applications().unwrap().is_empty());
+        assert!(!default_data.exists());
+        let personal_config = config_directory.join("personal.toml");
+        std::fs::write(
+            &personal_config,
+            "[storage]\ndata_directory = '../personal'\n",
+        )
+        .unwrap();
+        let personal = initialize_at(
+            true,
+            Some(personal_config),
+            &config_directory,
+            &default_data,
+        )
+        .unwrap();
+        assert_ne!(work.profile_id, personal.profile_id);
+        assert_ne!(work.credential_service, personal.credential_service);
+        let provider = Provider {
+            id: "p".into(),
+            name: "Work".into(),
+            kind: "compatible".into(),
+            prefix: "work".into(),
+            base_url: "http://127.0.0.1:1234".into(),
+            default_model: "model".into(),
+            is_default: true,
+            has_secret: false,
+        };
+        work.db.save_provider(&provider).unwrap();
+        assert_eq!(work.db.providers().unwrap().len(), 1);
+        assert!(personal.db.providers().unwrap().is_empty());
+        // A manual folder edit is shown as pending, but Settings still targets the selected file.
+        std::fs::write(&work_config, "[storage]\ndata_directory = '../next'\n").unwrap();
+        let snapshot = settings_snapshot(&work).unwrap();
+        assert_eq!(
+            snapshot.saved_data_directory,
+            config_directory.join("../next").display().to_string()
+        );
+        assert_ne!(snapshot.saved_data_directory, snapshot.statistics_directory);
+        config::save_settings(&work.config_path, &snapshot.revision, &snapshot.saved).unwrap();
+        assert!(!config_directory.join("config.toml").exists());
+        assert!(!d.path().join("next").exists());
+    }
+
+    #[test]
+    fn explicit_missing_config_fails_before_initializing_storage() {
+        let d = tempfile::tempdir().unwrap();
+        let data_directory = d.path().join("data");
+        let path = d.path().join("missing.toml");
+        assert!(initialize_at(false, Some(path.clone()), d.path(), &data_directory).is_err());
+        assert!(!path.exists());
+        assert!(!data_directory.exists());
+    }
+
+    #[test]
     fn app_version_matches_package_version() {
         assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
     }
@@ -662,6 +793,9 @@ mod tests {
             proxy,
             config_path,
             data_directory: data_directory.clone(),
+            default_data_directory: data_directory.clone(),
+            profile_id: "default".into(),
+            credential_service: "agenthub".into(),
             config,
             settings_lock: std::sync::Mutex::new(()),
             provider_statuses: provider_status::ProviderStatuses::default(),
