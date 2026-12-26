@@ -79,9 +79,9 @@ Restart with the same `--config` option to apply changes; no hot reload is provi
 `agenthub --headless` runs the existing gateway configuration in the foreground
 without starting the desktop or requiring a display. First configure and enable
 at least one application in the desktop app, then quit it and run the command
-as the same OS user. Provider secrets remain in the OS keyring; a headless
-session or service must have access to that user's unlocked keyring. No CLI
-for setup or management is provided. Changes require restarting the process.
+as the same OS user. A headless session or service must have access to that user's
+unlocked OS keyring. Headless mode cannot unlock a local vault and exits if one is
+selected. No CLI for setup or management is provided. Changes require restarting the process.
 
 Only one current-version desktop or headless instance can hold the data-directory
 instance lock. Different data folders allow simultaneous profiles, provided their
@@ -198,9 +198,10 @@ bundled frontend rather than trying to connect to the Vite development server.
 - Presets for OpenRouter, DeepSeek (`deepseek-flash` for new providers), and local
   Ollama (`http://localhost:11434/v1`). Existing provider models are not changed.
 - Generic OpenAI-compatible endpoint support, including loopback services.
-- Provider credentials are write-only in the UI and stored in the OS keyring.
+- Provider credentials are write-only in the UI and stored in the OS keyring by default. The sidebar reports credential storage status and opens a diagnostic drawer. Users may explicitly select a password-protected local vault instead; there is no automatic fallback or token migration. The vault starts locked after restart. Resetting a forgotten password deletes vault tokens but preserves provider and application settings. Tokens may be re-entered or replaced at their providers. The vault uses Argon2id (64 MiB, three iterations, one lane) and XChaCha20-Poly1305; protect the password and back up the vault with the profile identity. At-rest encryption does not protect an unlocked session against malware or memory inspection. New optional-auth providers configured without a key are marked anonymous and can operate while storage is locked. Older optional-auth providers whose credential state is unknown fail conservatively when storage is inaccessible.
 - After entering the API key, available models can be loaded from each provider
   and selected as the default; manual model or deployment IDs remain supported.
+- First-run credential setup is non-blocking: no automatic keyring write test or unlock prompt on launch. The provider form explains the selected store and opens its drawer without discarding entered details or keys. Storage failures offer retry, platform-specific unlock help, and password-protected vault setup. Returning restores focus to **Save provider**; recovery never automatically saves the provider. Keyless local providers skip storage setup. The drawer unlocks selected vaults inline, hides verification details and destructive reset behind expandable sections, and the sidebar uses a neutral key icon with warning styling on access failures. Providers offers **Connect an application** when a provider exists and no application connections have been added.
 - The first provider becomes the default. Deleting the default promotes the
   next provider. Only connections following the global default follow that change.
   Explicit connections retain an unavailable provider reference until edited;
@@ -376,7 +377,9 @@ on logging and its writability is not checked when settings are saved.
 - `<data folder>/agenthub.db` (`~/.agenthub` by default): provider metadata, applications, and request statistics
 - `<data folder>/conversations/*.jsonl`: optional conversation logs unless a custom directory is set
 - `<data folder>/.profile-id` and `agenthub.lock`: persistent profile identity and exclusive instance lock
-- OS keyring: provider API credentials, namespaced by the folder's identity
+- OS keyring: provider API credentials by default, namespaced by the folder's identity
+- `<data folder>/credentials.vault`: optional password-encrypted provider credentials, bound to the profile identity
+- `<data folder>/credential-backend`: selected credential storage backend (no secrets)
 
 On upgrade, users should quit all old instances first. If the new database does
 not exist, a SQLite snapshot (including committed WAL data) is copied from the

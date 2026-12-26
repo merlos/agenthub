@@ -9,6 +9,17 @@ export interface Provider {
   prefix: string;
   isDefault: boolean;
   hasSecret: boolean;
+  credentialState?: "available" | "missing" | "inaccessible";
+}
+
+export interface CredentialStorageStatus {
+  backend: "osKeyring" | "localVault";
+  state: "unknown" | "available" | "locked" | "unavailable" | "accessDenied" | "error";
+  readVerified: boolean;
+  writeVerified: boolean;
+  checkedAt: string | null;
+  detail: string | null;
+  vaultExists: boolean;
 }
 
 export interface ProviderStatus {

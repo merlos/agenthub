@@ -1,6 +1,8 @@
 mod application_stats;
 mod config;
 mod conversation_log;
+mod credential_vault;
+mod credentials;
 mod db;
 mod model;
 mod model_catalog;
@@ -27,7 +29,9 @@ struct AppState {
     data_directory: std::path::PathBuf,
     default_data_directory: std::path::PathBuf,
     profile_id: String,
+    #[cfg(test)]
     credential_service: String,
+    credentials: Arc<credentials::CredentialManager>,
     config: config::Config,
     settings_lock: std::sync::Mutex<()>,
     provider_statuses: provider_status::ProviderStatuses,
@@ -73,12 +77,20 @@ fn initialize_at(
         )?;
     }
     let db = Arc::new(Database::open(&data_directory.join("agenthub.db"))?);
+    let credentials = Arc::new(
+        credentials::CredentialManager::new(
+            profile.credential_service.clone(),
+            profile.id.clone(),
+            &data_directory,
+        )
+        .map_err(anyhow::Error::msg)?,
+    );
     let proxy = Arc::new(ProxyManager::with_terminal_log(
         db.clone(),
         config.clone(),
         &data_directory,
         terminal_log,
-        profile.credential_service.clone(),
+        credentials.clone(),
     ));
     Ok(AppState {
         db,
@@ -87,7 +99,9 @@ fn initialize_at(
         data_directory,
         default_data_directory: default_data_directory.to_path_buf(),
         profile_id: profile.id,
+        #[cfg(test)]
         credential_service: profile.credential_service,
+        credentials,
         config,
         settings_lock: std::sync::Mutex::new(()),
         provider_statuses: provider_status::ProviderStatuses::default(),
@@ -101,21 +115,66 @@ fn safe_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn has_secret(service: &str, id: &str) -> bool {
-    provider_secret(service, id).is_some()
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderView {
+    #[serde(flatten)]
+    provider: Provider,
+    credential_state: &'static str,
 }
 
-#[tauri::command]
-fn list_providers(state: State<AppState>) -> Result<Vec<Provider>> {
-    let mut providers = state.db.providers().map_err(safe_error)?;
-    for provider in &mut providers {
-        provider.has_secret = has_secret(&state.credential_service, &provider.id);
+fn provider_view(
+    db: &Database,
+    credentials: &credentials::CredentialManager,
+    mut provider: Provider,
+) -> ProviderView {
+    let result = if matches!(provider.kind.as_str(), "ollama" | "compatible")
+        && db.is_anonymous_provider(&provider.id).unwrap_or(false)
+    {
+        Ok(None)
+    } else {
+        credentials.get(&provider.id)
+    };
+    let credential_state = match result {
+        Ok(Some(_)) => {
+            provider.has_secret = true;
+            "available"
+        }
+        Ok(None) => {
+            provider.has_secret = false;
+            "missing"
+        }
+        Err(_) => {
+            provider.has_secret = false;
+            "inaccessible"
+        }
+    };
+    ProviderView {
+        provider,
+        credential_state,
     }
-    Ok(providers)
 }
 
 #[tauri::command]
-fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Provider> {
+async fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderView>> {
+    let providers = state.db.providers().map_err(safe_error)?;
+    let db = state.db.clone();
+    let credentials = state.credentials.clone();
+    tokio::task::spawn_blocking(move || {
+        providers
+            .into_iter()
+            .map(|provider| provider_view(&db, &credentials, provider))
+            .collect()
+    })
+    .await
+    .map_err(|_| "Credential storage operation failed".to_string())
+}
+
+#[tauri::command]
+async fn save_provider(
+    state: State<'_, AppState>,
+    provider: ProviderInput,
+) -> Result<ProviderView> {
     validate_provider(&provider)?;
     if state
         .db
@@ -128,7 +187,11 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
     {
         return Err("This prefix is already used by another provider".into());
     }
-    let id = if provider.id.is_empty() {
+    let is_new = provider.id.is_empty();
+    let has_new_key = provider.api_key.as_ref().is_some_and(|key| !key.is_empty());
+    let anonymous =
+        is_new && !has_new_key && matches!(provider.kind.as_str(), "ollama" | "compatible");
+    let id = if is_new {
         Uuid::new_v4().to_string()
     } else {
         provider.id
@@ -136,10 +199,19 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
     // A key update can succeed even if saving the database row later fails.
     state.provider_statuses.invalidate(&id);
     if let Some(key) = provider.api_key.filter(|key| !key.is_empty()) {
-        keyring::Entry::new(&state.credential_service, &id)
-            .map_err(safe_error)?
-            .set_password(&key)
-            .map_err(safe_error)?;
+        // Clear anonymous mode before writing a key, so a failed write cannot cause
+        // later requests to silently omit authentication.
+        if !is_new {
+            state
+                .db
+                .set_anonymous_provider(&id, false)
+                .map_err(safe_error)?;
+        }
+        let credentials = state.credentials.clone();
+        let credential_id = id.clone();
+        tokio::task::spawn_blocking(move || credentials.set(&credential_id, &key))
+            .await
+            .map_err(|_| "Credential storage operation failed".to_string())??;
     }
     let row = Provider {
         id: id.clone(),
@@ -149,18 +221,27 @@ fn save_provider(state: State<AppState>, provider: ProviderInput) -> Result<Prov
         default_model: provider.default_model.trim().to_string(),
         prefix: provider.prefix,
         is_default: provider.is_default,
-        has_secret: has_secret(&state.credential_service, &id),
+        has_secret: false,
     };
     state.db.save_provider(&row).map_err(safe_error)?;
+    if anonymous {
+        state
+            .db
+            .set_anonymous_provider(&id, true)
+            .map_err(safe_error)?;
+    }
     state.proxy.catalog.invalidate(&id);
     state.provider_statuses.invalidate(&id);
-    let mut saved = state
+    let saved = state
         .db
         .provider(&id)
         .map_err(safe_error)?
         .ok_or_else(|| "Provider was not saved".to_string())?;
-    saved.has_secret = has_secret(&state.credential_service, &id);
-    Ok(saved)
+    let db = state.db.clone();
+    let credentials = state.credentials.clone();
+    tokio::task::spawn_blocking(move || provider_view(&db, &credentials, saved))
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())
 }
 
 #[tauri::command]
@@ -170,17 +251,24 @@ async fn list_provider_models(
     refresh: Option<bool>,
 ) -> Result<Vec<String>> {
     validate_provider_connection(&provider)?;
-    let key = provider
-        .api_key
-        .as_deref()
-        .filter(|key| !key.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            (!provider.id.is_empty())
-                .then(|| provider_secret(&state.credential_service, &provider.id))
-                .flatten()
-        })
-        .unwrap_or_default();
+    let key = if let Some(key) = provider.api_key.as_deref().filter(|key| !key.is_empty()) {
+        key.to_owned()
+    } else if provider.id.is_empty()
+        || (matches!(provider.kind.as_str(), "ollama" | "compatible")
+            && state
+                .db
+                .is_anonymous_provider(&provider.id)
+                .map_err(safe_error)?)
+    {
+        String::new()
+    } else {
+        let credentials = state.credentials.clone();
+        let id = provider.id.clone();
+        tokio::task::spawn_blocking(move || credentials.get(&id))
+            .await
+            .map_err(|_| "Credential storage operation failed".to_string())??
+            .unwrap_or_default()
+    };
     if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
         return Err("Enter an API key before loading models".into());
     }
@@ -226,7 +314,22 @@ async fn check_provider_status(
     let started = std::time::Instant::now();
     let result = match state.db.provider(&id) {
         Ok(Some(provider)) => {
-            let key = provider_secret(&state.credential_service, &id).unwrap_or_default();
+            let credentials = state.credentials.clone();
+            let credential_id = id.clone();
+            let key_result = if matches!(provider.kind.as_str(), "ollama" | "compatible")
+                && state.db.is_anonymous_provider(&id).unwrap_or(false)
+            {
+                Ok(Ok(None))
+            } else {
+                tokio::task::spawn_blocking(move || credentials.get(&credential_id)).await
+            };
+            let key = match key_result {
+                Ok(Ok(key)) => key.unwrap_or_default(),
+                _ => {
+                    return state.provider_statuses.finish(&id, generation, Err((None, "Credential storage is locked or unavailable. Check credential storage in Agenthub.")))
+                        .ok_or_else(|| "The provider changed while the check was running. Check again.".to_string());
+                }
+            };
             let result = match reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(60))
                 .redirect(reqwest::redirect::Policy::none())
@@ -257,20 +360,18 @@ async fn check_provider_status(
         .ok_or_else(|| "The provider changed while the check was running. Check again.".to_string())
 }
 
-fn provider_secret(service: &str, id: &str) -> Option<String> {
-    keyring::Entry::new(service, id)
-        .ok()
-        .and_then(|entry| entry.get_password().ok())
-}
-
 #[tauri::command]
-fn delete_provider(state: State<AppState>, id: String) -> Result<()> {
+async fn delete_provider(state: State<'_, AppState>, id: String) -> Result<()> {
+    if !state.db.is_anonymous_provider(&id).map_err(safe_error)? {
+        let credentials = state.credentials.clone();
+        let credential_id = id.clone();
+        tokio::task::spawn_blocking(move || credentials.delete(&credential_id))
+            .await
+            .map_err(|_| "Credential storage operation failed".to_string())??;
+    }
     state.db.delete_provider(&id).map_err(safe_error)?;
     state.proxy.catalog.invalidate(&id);
     state.provider_statuses.invalidate(&id);
-    if let Ok(entry) = keyring::Entry::new(&state.credential_service, &id) {
-        let _ = entry.delete_credential();
-    }
     Ok(())
 }
 
@@ -584,6 +685,74 @@ fn random_key() -> String {
     )
 }
 
+fn invalidate_credentials(state: &AppState) -> Result<()> {
+    for provider in state.db.providers().map_err(safe_error)? {
+        state.proxy.catalog.invalidate(&provider.id);
+        state.provider_statuses.invalidate(&provider.id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn credential_storage_status(state: State<AppState>) -> credentials::StorageStatus {
+    state.credentials.status()
+}
+
+#[tauri::command]
+async fn verify_os_keyring(state: State<'_, AppState>) -> Result<credentials::StorageStatus> {
+    let credentials = state.credentials.clone();
+    tokio::task::spawn_blocking(move || credentials.verify())
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())?
+}
+
+#[tauri::command]
+async fn create_local_vault(
+    state: State<'_, AppState>,
+    password: String,
+    reset: bool,
+) -> Result<credentials::StorageStatus> {
+    let credentials = state.credentials.clone();
+    let result = tokio::task::spawn_blocking(move || credentials.create_vault(password, reset))
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())??;
+    invalidate_credentials(&state)?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn unlock_local_vault(
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<credentials::StorageStatus> {
+    let credentials = state.credentials.clone();
+    let result = tokio::task::spawn_blocking(move || credentials.unlock(password))
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())??;
+    invalidate_credentials(&state)?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn lock_local_vault(state: State<'_, AppState>) -> Result<credentials::StorageStatus> {
+    let credentials = state.credentials.clone();
+    let result = tokio::task::spawn_blocking(move || credentials.lock())
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())??;
+    invalidate_credentials(&state)?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn select_os_keyring(state: State<'_, AppState>) -> Result<credentials::StorageStatus> {
+    let credentials = state.credentials.clone();
+    let result = tokio::task::spawn_blocking(move || credentials.select_keyring())
+        .await
+        .map_err(|_| "Credential storage operation failed".to_string())??;
+    invalidate_credentials(&state)?;
+    Ok(result)
+}
+
 #[tauri::command]
 fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -591,6 +760,9 @@ fn app_version() -> &'static str {
 
 pub fn run_headless(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let state = initialize(true, config_path)?;
+    if state.credentials.status().backend == "localVault" {
+        anyhow::bail!("This profile uses a local vault, which cannot be unlocked in headless mode. Select OS keyring storage in the desktop app before running headless.");
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -635,6 +807,7 @@ async fn shutdown_signal() -> anyhow::Result<()> {
 pub fn run(config_path: Option<std::path::PathBuf>) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
             let state = initialize(false, config_path)?;
             let startup = state.proxy.clone();
@@ -648,6 +821,12 @@ pub fn run(config_path: Option<std::path::PathBuf>) {
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            credential_storage_status,
+            verify_os_keyring,
+            create_local_vault,
+            unlock_local_vault,
+            lock_local_vault,
+            select_os_keyring,
             list_providers,
             save_provider,
             list_provider_models,
@@ -796,6 +975,14 @@ mod tests {
             default_data_directory: data_directory.clone(),
             profile_id: "default".into(),
             credential_service: "agenthub".into(),
+            credentials: Arc::new(
+                credentials::CredentialManager::new(
+                    "agenthub".into(),
+                    "default".into(),
+                    &data_directory,
+                )
+                .unwrap(),
+            ),
             config,
             settings_lock: std::sync::Mutex::new(()),
             provider_statuses: provider_status::ProviderStatuses::default(),

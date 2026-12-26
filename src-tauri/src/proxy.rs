@@ -1,6 +1,7 @@
 use crate::{
     config::Config,
     conversation_log::ConversationLogger,
+    credentials::CredentialManager,
     db::Database,
     model::{Application, ApplicationProvider, ModelAccess, Provider, RequestRecord},
     model_catalog::ModelCatalog,
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 struct HandlerState {
     app_id: String,
-    credential_service: String,
+    credentials: Arc<CredentialManager>,
     db: Arc<Database>,
     client: reqwest::Client,
     conversations: ConversationLogger,
@@ -345,8 +346,44 @@ async fn rewrite_model(
     Ok((Value::Null, encoded))
 }
 
-fn provider_key(service: &str, provider: &Provider) -> Result<String, ProxyError> {
-    let key = crate::provider_secret(service, &provider.id).unwrap_or_default();
+async fn provider_key(
+    db: &Database,
+    credentials: &Arc<CredentialManager>,
+    provider: &Provider,
+) -> Result<String, ProxyError> {
+    if matches!(provider.kind.as_str(), "ollama" | "compatible")
+        && db.is_anonymous_provider(&provider.id).map_err(internal)?
+    {
+        return Ok(String::new());
+    }
+    let manager = credentials.clone();
+    let id = provider.id.clone();
+    let key = tokio::task::spawn_blocking(move || manager.get(&id))
+        .await
+        .map_err(|_| {
+            ProxyError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Credential storage is unavailable",
+                "credential_storage_unavailable",
+            )
+        })?
+        .map_err(|_| {
+            let locked = credentials.status().state == "locked";
+            ProxyError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                if locked {
+                    "Credential storage is locked"
+                } else {
+                    "Credential storage is unavailable"
+                },
+                if locked {
+                    "credential_storage_locked"
+                } else {
+                    "credential_storage_unavailable"
+                },
+            )
+        })?
+        .unwrap_or_default();
     if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
         return Err(ProxyError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -359,7 +396,7 @@ fn provider_key(service: &str, provider: &Provider) -> Result<String, ProxyError
 
 pub struct ProxyManager {
     db: Arc<Database>,
-    credential_service: String,
+    credentials: Arc<CredentialManager>,
     config: Config,
     data_directory: std::path::PathBuf,
     servers: Mutex<HashMap<String, ServerHandle>>,
@@ -375,7 +412,16 @@ struct ServerHandle {
 impl ProxyManager {
     #[cfg(test)]
     pub fn new(db: Arc<Database>, config: Config, data_directory: &Path) -> Self {
-        Self::with_terminal_log(db, config, data_directory, false, "agenthub".into())
+        Self::with_terminal_log(
+            db,
+            config,
+            data_directory,
+            false,
+            Arc::new(
+                CredentialManager::new("agenthub".into(), "default".into(), data_directory)
+                    .unwrap(),
+            ),
+        )
     }
 
     pub fn with_terminal_log(
@@ -383,11 +429,11 @@ impl ProxyManager {
         config: Config,
         data_directory: &Path,
         terminal_log: bool,
-        credential_service: String,
+        credentials: Arc<CredentialManager>,
     ) -> Self {
         Self {
             db,
-            credential_service,
+            credentials,
             config,
             data_directory: data_directory.to_path_buf(),
             servers: Mutex::new(HashMap::new()),
@@ -456,7 +502,7 @@ impl ProxyManager {
         let token = CancellationToken::new();
         let state = HandlerState {
             app_id: application.id.clone(),
-            credential_service: self.credential_service.clone(),
+            credentials: self.credentials.clone(),
             db: self.db.clone(),
             client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(
@@ -686,7 +732,7 @@ async fn forward_inner(
                 scoped.model_access = policy.model_access;
                 scoped.allowed_models = policy.allowed_models.clone();
                 async move {
-                    let key = provider_key(&state.credential_service, provider)?;
+                    let key = provider_key(&state.db, &state.credentials, provider).await?;
                     let models = enabled_models(state, &scoped, provider, &key).await?;
                     Ok::<_, ProxyError>(models.into_iter().map(|model| json!({
                         "id": if multiple { format!("{}/{}", provider.prefix, model) } else { model },
@@ -785,29 +831,27 @@ async fn forward_inner(
     if let Some(trace) = &state.trace {
         trace.route(Some(&provider.name), "");
     }
-    let key = crate::provider_secret(&state.credential_service, &provider.id).unwrap_or_default();
-    if key.is_empty() && !matches!(provider.kind.as_str(), "ollama" | "compatible") {
-        record(
-            state,
-            &application,
-            Some(&provider),
-            &provider.default_model,
-            endpoint,
-            modality,
-            StatusCode::SERVICE_UNAVAILABLE,
-            started,
-            body.len(),
-            0,
-            Some("provider_unavailable"),
-            0,
-            0,
-        );
-        return Err(ProxyError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Provider has no API key",
-            "provider_unavailable",
-        ));
-    }
+    let key = match provider_key(&state.db, &state.credentials, &provider).await {
+        Ok(key) => key,
+        Err(error) => {
+            record(
+                state,
+                &application,
+                Some(&provider),
+                &provider.default_model,
+                endpoint,
+                modality,
+                error.status,
+                started,
+                body.len(),
+                0,
+                Some(error.kind),
+                0,
+                0,
+            );
+            return Err(error);
+        }
+    };
     if !supports(&provider.kind, endpoint) {
         record(
             state,
@@ -1828,7 +1872,14 @@ mod tests {
         let state = HandlerState {
             app_id: application.id.clone(),
             db: db.clone(),
-            credential_service: "agenthub".into(),
+            credentials: {
+                let manager = Arc::new(
+                    CredentialManager::new("agenthub".into(), "default".into(), directory.path())
+                        .unwrap(),
+                );
+                manager.create_vault("test password".into(), false).unwrap();
+                manager
+            },
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),
@@ -2172,8 +2223,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn routes_models_without_confusing_upstream_namespaces() {
+    #[tokio::test]
+    async fn routes_models_without_confusing_upstream_namespaces() {
         let mut first = provider("compatible");
         first.prefix = "az".into();
         let mut second = first.clone();
@@ -2231,12 +2282,46 @@ mod tests {
             route_model(&[], "shared", false).unwrap_err().kind,
             "provider_unavailable"
         );
-        assert!(provider_key("agenthub", &first).unwrap().is_empty());
+        let directory = tempfile::tempdir().unwrap();
+        let credentials = Arc::new(
+            CredentialManager::new("agenthub".into(), "default".into(), directory.path()).unwrap(),
+        );
+        credentials
+            .create_vault("test password".into(), false)
+            .unwrap();
+        let db = Database::open(&directory.path().join("test.db")).unwrap();
+        assert!(provider_key(&db, &credentials, &first)
+            .await
+            .unwrap()
+            .is_empty());
         assert_eq!(
-            provider_key("agenthub", &provider("openai"))
+            provider_key(&db, &credentials, &provider("openai"))
+                .await
                 .unwrap_err()
                 .kind,
             "provider_unavailable"
+        );
+        db.save_provider(&first).unwrap();
+        credentials.lock().unwrap();
+        assert_eq!(
+            provider_key(&db, &credentials, &first)
+                .await
+                .unwrap_err()
+                .kind,
+            "credential_storage_locked"
+        );
+        db.set_anonymous_provider(&first.id, true).unwrap();
+        assert!(provider_key(&db, &credentials, &first)
+            .await
+            .unwrap()
+            .is_empty());
+        db.set_anonymous_provider(&first.id, false).unwrap();
+        assert_eq!(
+            provider_key(&db, &credentials, &first)
+                .await
+                .unwrap_err()
+                .kind,
+            "credential_storage_locked"
         );
     }
 
@@ -2363,7 +2448,14 @@ mod tests {
         let state = HandlerState {
             app_id: app.id.clone(),
             db: db.clone(),
-            credential_service: "agenthub".into(),
+            credentials: {
+                let manager = Arc::new(
+                    CredentialManager::new("agenthub".into(), "default".into(), directory.path())
+                        .unwrap(),
+                );
+                manager.create_vault("test password".into(), false).unwrap();
+                manager
+            },
             client: reqwest::Client::new(),
             conversations: ConversationLogger::new(&Config::default().privacy, directory.path()),
             catalog: Arc::new(ModelCatalog::default()),

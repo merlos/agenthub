@@ -79,6 +79,30 @@ impl Database {
         Ok(())
     }
 
+    /// Explicit anonymous mode is set only for newly created optional-auth providers
+    /// without a key. Legacy providers remain unknown and fail closed on storage errors.
+    pub fn is_anonymous_provider(&self, id: &str) -> anyhow::Result<bool> {
+        let connection = self.connection.lock().unwrap();
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM anonymous_providers WHERE provider_id=?)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn set_anonymous_provider(&self, id: &str, anonymous: bool) -> anyhow::Result<()> {
+        let connection = self.connection.lock().unwrap();
+        if anonymous {
+            connection.execute(
+                "INSERT OR IGNORE INTO anonymous_providers(provider_id) VALUES(?)",
+                [id],
+            )?;
+        } else {
+            connection.execute("DELETE FROM anonymous_providers WHERE provider_id=?", [id])?;
+        }
+        Ok(())
+    }
+
     pub fn set_default(&self, id: &str) -> anyhow::Result<()> {
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection.transaction()?;
@@ -552,12 +576,42 @@ fn migrate(connection: &mut Connection) -> anyhow::Result<()> {
         transaction.execute_batch("ALTER TABLE requests ADD COLUMN public_model TEXT NOT NULL DEFAULT ''; PRAGMA user_version=7;")?;
         transaction.commit()?;
     }
+    if version < 8 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch("CREATE TABLE IF NOT EXISTS anonymous_providers(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE); PRAGMA user_version=8;")?;
+        transaction.commit()?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anonymous_provider_marker_is_explicit_and_removed_on_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db")).unwrap();
+        let provider = Provider {
+            id: "local".into(),
+            name: "Local".into(),
+            kind: "ollama".into(),
+            base_url: "http://localhost".into(),
+            default_model: "m".into(),
+            prefix: "local".into(),
+            is_default: true,
+            has_secret: false,
+        };
+        db.save_provider(&provider).unwrap();
+        assert!(!db.is_anonymous_provider("local").unwrap());
+        db.set_anonymous_provider("local", true).unwrap();
+        assert!(db.is_anonymous_provider("local").unwrap());
+        db.set_anonymous_provider("local", false).unwrap();
+        assert!(!db.is_anonymous_provider("local").unwrap());
+        db.set_anonymous_provider("local", true).unwrap();
+        db.delete_provider("local").unwrap();
+        assert!(!db.is_anonymous_provider("local").unwrap());
+    }
 
     #[test]
     fn migrates_prefixes_and_pinned_policies_without_changing_credentials() {

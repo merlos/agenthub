@@ -7,7 +7,7 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 
 Agenthub supports OpenAI, Azure OpenAI, Anthropic, Google Gemini, Amazon Bedrock, OpenRouter, DeepSeek, Ollama, and generic OpenAI-compatible endpoints.
 
-Provider configuration includes a display name, kind, unique model prefix, base URL, default model, and optional secret. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually. New DeepSeek providers default to `deepseek-flash`; existing providers keep their saved model ID.
+Provider configuration includes a display name, kind, unique model prefix, base URL, default model, and optional secret. The sidebar displays [credential storage](../credential-storage/) status; inaccessible storage is different from a missing key. Use **Load models** after supplying credentials to discover available IDs, or enter a deployment or model ID manually. New DeepSeek providers default to `deepseek-flash`; existing providers keep their saved model ID.
 
 Model prefixes distinguish providers in multi-provider connections, for example `az/gpt-4o` and `oai/gpt-4o`. Suggested defaults are unique, with numbered suffixes for collisions. Prefix changes require confirmation because existing prefixed client model IDs break.
 

@@ -15,7 +15,11 @@ import DocVideo from "../../../../components/DocVideo.astro";
 5. Optionally use **Load models** to discover model IDs.
 6. Choose the default model and save.
 
-The first provider becomes the default automatically. Provider API keys are write-only in the interface and stored in your operating system keyring.
+The first provider becomes the default automatically. Provider API keys are write-only in the interface and stored in your operating system keyring by default, or in your selected password-protected local vault.
+
+There is no blocking credential-storage wizard or automatic access test on launch. **Change storage** beside the API-key field opens the credential panel without losing your form. If saving a key fails, use **Retry access**, **Unlock help**, or **Use a password-protected vault** there. After recovery, select **Return to provider** and explicitly **Save provider** again. See [Credential storage](../../guides/credential-storage/) for troubleshooting and vault setup. Keyless local providers do not need credential setup.
+
+After saving your first provider, select **Connect an application** to continue. A local vault needs its password after each restart.
 
 The prefix distinguishes models when an application uses multiple providers, for example `az/gpt-4o` versus `oai/gpt-4o`. Prefix edits break existing prefixed client model names. **Load models** checks catalog access, and **Refresh models** bypasses the five-minute cache; neither guarantees inference support.
 

@@ -1,6 +1,6 @@
 import { version } from "../package.json";
 import type { AgenthubApi } from "./api";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderStatus, RequestStat, SettingsValues, TokenBucket } from "./types";
+import type { Application, ApplicationStats, CredentialStorageStatus, DashboardStats, Provider, ProviderStats, ProviderStatus, RequestStat, SettingsValues, TokenBucket } from "./types";
 import { connectionProviders } from "./providerModels";
 
 const copy = <T>(value: T): T => structuredClone(value);
@@ -14,6 +14,9 @@ export function createDemoApi(onboarding = false): AgenthubApi {
     { id: "demo-ollama", name: "Ollama", kind: "ollama", prefix: "ollama", baseUrl: "http://localhost:11434/v1", defaultModel: "qwen3:8b", isDefault: false, hasSecret: false },
   ];
 
+  let credentialStorage: CredentialStorageStatus = { backend: "osKeyring", state: onboarding ? "unknown" : "available", readVerified: !onboarding, writeVerified: !onboarding, checkedAt: onboarding ? null : new Date().toISOString(), detail: null, vaultExists: false };
+  const keyringKeys = new Set(providers.filter(provider => provider.hasSecret).map(provider => provider.id));
+  const vaultKeys = new Set<string>();
   const statuses = new Map<string, ProviderStatus>();
   if (!onboarding) {
     statuses.set("demo-openai", { providerId: "demo-openai", state: "passed", checkedAt: new Date().toISOString(), httpStatus: null, detail: null });
@@ -96,10 +99,22 @@ export function createDemoApi(onboarding = false): AgenthubApi {
 
   return {
     async version() { return version; },
-    async providers() { return copy(providers); },
+    async credentialStorageStatus() { return copy(credentialStorage); },
+    async verifyOsKeyring() { credentialStorage = { ...credentialStorage, state: "available", readVerified: true, writeVerified: true, checkedAt: new Date().toISOString() }; return copy(credentialStorage); },
+    async createLocalVault(password, reset) { if (!password) throw new Error("A vault password is required."); if (credentialStorage.vaultExists && !reset) throw new Error("A vault already exists."); vaultKeys.clear(); credentialStorage = { ...credentialStorage, backend: "localVault", state: "available", vaultExists: true, readVerified: true, writeVerified: true }; return copy(credentialStorage); },
+    async unlockLocalVault(password) { if (!password || !credentialStorage.vaultExists) throw new Error("Could not unlock the vault."); credentialStorage = { ...credentialStorage, backend: "localVault", state: "available", readVerified: true, writeVerified: true }; return copy(credentialStorage); },
+    async lockLocalVault() { credentialStorage = { ...credentialStorage, state: "locked", readVerified: false, writeVerified: false }; return copy(credentialStorage); },
+    async selectOsKeyring() { credentialStorage = { ...credentialStorage, backend: "osKeyring", state: "unknown", readVerified: false, writeVerified: false }; return copy(credentialStorage); },
+    async providers() { const keys = credentialStorage.backend === "localVault" ? vaultKeys : keyringKeys; return copy(providers.map(p => ({ ...p, hasSecret: credentialStorage.state !== "locked" && keys.has(p.id), credentialState: credentialStorage.state === "locked" ? "inaccessible" as const : keys.has(p.id) ? "available" as const : "missing" as const }))); },
     async saveProvider(provider) {
       if (providers.some(item => item.id !== provider.id && item.prefix.toLowerCase() === provider.prefix.toLowerCase())) throw new Error("This prefix is already used by another provider");
-      const saved: Provider = { ...provider, id: provider.id || `demo-provider-${providers.length + 1}`, isDefault: providers.length === 0 || provider.isDefault, hasSecret: Boolean(provider.apiKey) || providers.find(item => item.id === provider.id)?.hasSecret || false };
+      const saved: Provider = { ...provider, id: provider.id || `demo-provider-${providers.length + 1}`, isDefault: providers.length === 0 || provider.isDefault, hasSecret: Boolean(provider.apiKey) || (credentialStorage.backend === "localVault" ? vaultKeys : keyringKeys).has(provider.id) };
+      if (provider.apiKey) {
+        if (credentialStorage.state === "locked") throw new Error("Credential storage is locked.");
+        (credentialStorage.backend === "localVault" ? vaultKeys : keyringKeys).add(saved.id);
+        credentialStorage = { ...credentialStorage, state: "available", writeVerified: true, checkedAt: new Date().toISOString() };
+        window.dispatchEvent(new Event("credential-status-changed"));
+      }
       delete (saved as Provider & { apiKey?: string }).apiKey;
       providers = [...providers.filter(item => item.id !== saved.id), saved]; providerNames[saved.id] = saved.name; statuses.delete(saved.id); return copy(saved);
     },

@@ -1,11 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, openUrl } = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 
 const provider = { id: "p1", name: "OpenAI", kind: "openai", prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt", isDefault: true, hasSecret: true };
 const application = { id: "a1", name: "OpenCode", port: 43100, apiKey: "ah_1234567890", providerId: "p1", enabled: true };
@@ -27,7 +28,139 @@ function responses(command: string) {
 function page(path: string) { return render(<MemoryRouter initialEntries={[path]}><App/></MemoryRouter>); }
 
 describe("App", () => {
-  beforeEach(() => { invoke.mockReset().mockImplementation(responses); });
+  beforeEach(() => { invoke.mockReset().mockImplementation(responses); openUrl.mockReset().mockResolvedValue(undefined); });
+  it("preserves the first provider form through a failed key save and vault setup", async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+    let storage = { backend: "osKeyring", state: "unknown", readVerified: false, writeVerified: false, checkedAt: null, detail: null, vaultExists: false };
+    let saved = false;
+    invoke.mockImplementation((command, args) => {
+      if (command === "credential_storage_status") return Promise.resolve(storage);
+      if (command === "list_providers") return Promise.resolve(saved ? [provider] : []);
+      if (command === "list_applications") return Promise.resolve([]);
+      if (command === "save_provider") {
+        if (storage.backend === "osKeyring") { storage = { ...storage, state: "accessDenied" }; return Promise.reject(new Error("Could not access credential storage")); }
+        saved = true; return Promise.resolve({ ...provider, ...args.provider });
+      }
+      if (command === "create_local_vault") { storage = { ...storage, backend: "localVault", state: "available", vaultExists: true }; return Promise.resolve(storage); }
+      return responses(command);
+    });
+    const user = userEvent.setup(); page("/providers");
+    await user.click(screen.getByText("Add provider"));
+    await user.clear(screen.getByLabelText("Display name")); await user.type(screen.getByLabelText("Display name"), "My provider");
+    await user.type(screen.getByLabelText("API key"), "entered-token");
+    await user.click(screen.getByText("Save provider"));
+    await screen.findByText(/Your provider details and entered key stay/);
+    await user.click(screen.getByText("Use a password-protected vault"));
+    await user.type(screen.getByLabelText("Vault password"), "vault-password");
+    await user.type(screen.getByLabelText("Confirm password"), "vault-password");
+    await user.click(screen.getByText("Create and use vault"));
+    await screen.findByText(/Vault unlocked. Add or save/);
+    expect(saved).toBe(false);
+    await user.click(screen.getByText("Return to provider"));
+    expect(screen.getByLabelText("Display name")).toHaveValue("My provider");
+    expect(screen.getByLabelText("API key")).toHaveValue("entered-token");
+    expect(screen.getByText("Save provider")).toHaveFocus();
+    expect(await screen.findByText(/Keys are saved in your password-protected local vault/)).toBeInTheDocument();
+    await user.click(screen.getByText("Save provider"));
+    expect(await screen.findByText("Connect an application")).toHaveAttribute("href", "/applications");
+    expect(invoke).toHaveBeenCalledWith("save_provider", expect.objectContaining({ provider: expect.objectContaining({ name: "My provider", apiKey: "entered-token" }) }));
+  });
+  it("opens credential storage and refreshes it after provider operations", async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+    const status = { backend: "osKeyring", state: "accessDenied", readVerified: false, writeVerified: false, checkedAt: null, detail: "Keyring unavailable", vaultExists: false };
+    invoke.mockImplementation(command => command === "credential_storage_status" ? Promise.resolve(status) : command === "list_providers" ? Promise.resolve([{ ...provider, hasSecret: false, credentialState: "inaccessible" }]) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    expect(await screen.findByText("Storage unavailable")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("API key")).not.toBeRequired();
+    expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", expect.stringContaining("Storage unavailable"));
+    await user.click(screen.getByText("Change storage"));
+    expect(await screen.findByText("Keyring unavailable")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Close credential storage"));
+    await user.click(screen.getByRole("button", { name: /Credential storage: OS keyring/ }));
+    await user.click(screen.getByLabelText("Close credential storage"));
+    await act(async () => { window.dispatchEvent(new Event("credential-storage-updated")); });
+    expect(invoke.mock.calls.filter(call => call[0] === "list_providers").length).toBeGreaterThan(1);
+  });
+  it("handles credential status failures and background refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      invoke.mockImplementation(command => command === "credential_storage_status" ? Promise.reject(new Error("unavailable")) : responses(command));
+      const view = page("/"); await act(async () => {});
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(invoke.mock.calls.filter(call => call[0] === "credential_storage_status").length).toBeGreaterThan(1);
+      view.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+  it("supports opening storage without a provider request", async () => {
+    const user = userEvent.setup(); page("/");
+    await act(async () => { window.dispatchEvent(new Event("open-credential-storage")); });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByText("Return to provider")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Close credential storage"));
+  });
+  it("refreshes an existing provider after keyring verification", async () => {
+    let unlocked = false;
+    const status = () => ({ backend: "osKeyring", state: unlocked ? "available" : "accessDenied", readVerified: unlocked, writeVerified: unlocked, checkedAt: null, detail: null, vaultExists: false });
+    invoke.mockImplementation(command => command === "credential_storage_status" ? Promise.resolve(status())
+      : command === "list_providers" ? Promise.resolve([{ ...provider, hasSecret: unlocked, credentialState: unlocked ? "available" : "inaccessible" }])
+      : command === "verify_os_keyring" ? (unlocked = true, Promise.resolve(status()))
+      : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByText("Retry access"));
+    await user.click(within(screen.getByRole("dialog", { name: "Credential storage" })).getByRole("button", { name: "Retry access" }));
+    await screen.findByText(/OS keyring access verified/);
+    await user.click(screen.getByText("Return to provider"));
+    await waitFor(() => expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "Leave blank to keep existing key"));
+    expect(screen.queryByText("Retry access")).not.toBeInTheDocument();
+  });
+  it("offers retry, platform help and an existing vault without closing the provider form", async () => {
+    const status = { backend: "osKeyring", state: "accessDenied", readVerified: false, writeVerified: false, checkedAt: null, detail: null, vaultExists: true };
+    invoke.mockImplementation(command => command === "credential_storage_status" ? Promise.resolve(status) : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    await user.click(screen.getByText("Add provider"));
+    await user.click(await screen.findByText("Retry access"));
+    await user.click(screen.getByText("Return to provider"));
+    await user.click(screen.getByText("Unlock help"));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith(expect.stringContaining("#")));
+    await user.click(screen.getByText("Return to provider"));
+    await user.click(screen.getByText("Use a password-protected vault"));
+    expect(screen.getByText("Unlock local vault")).toBeInTheDocument();
+    await user.click(screen.getByText("Return to provider"));
+    await user.selectOptions(screen.getByLabelText("Provider type"), "ollama");
+    expect(screen.queryByText("Retry access")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("API key"), "optional-token");
+    expect(screen.getByText("Retry access")).toBeInTheDocument();
+  });
+  it("ignores a late storage response after closing the provider form", async () => {
+    const status = { backend: "osKeyring", state: "unknown", readVerified: false, writeVerified: false, checkedAt: null, detail: null, vaultExists: false };
+    let finish!: (value: typeof status) => void;
+    let calls = 0;
+    invoke.mockImplementation(command => command === "credential_storage_status"
+      ? ++calls === 1 ? Promise.resolve(status) : new Promise(resolve => { finish = resolve; })
+      : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    await user.click(screen.getByText("Add provider"));
+    await user.click(screen.getByText("Cancel"));
+    await act(async () => { finish(status); });
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+  });
+  it("keeps editing when refreshed provider metadata is missing or arrives after closing", async () => {
+    const status = { backend: "osKeyring", state: "available", readVerified: true, writeVerified: true, checkedAt: null, detail: null, vaultExists: false };
+    let calls = 0;
+    let finish!: (value: typeof provider[]) => void;
+    invoke.mockImplementation(command => command === "credential_storage_status" ? Promise.resolve(status)
+      : command === "list_providers" ? ++calls === 1 ? Promise.resolve([provider]) : calls === 2 ? Promise.resolve([]) : new Promise(resolve => { finish = resolve; })
+      : responses(command));
+    const user = userEvent.setup(); page("/providers");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("API key")).not.toBeRequired();
+    await act(async () => { window.dispatchEvent(new Event("credential-storage-updated")); });
+    await user.click(screen.getByText("Cancel"));
+    await act(async () => { finish([provider]); });
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+  });
   it("shows the application version in the sidebar", async () => {
     page("/");
     expect(await screen.findByText("Version 1.2.3-test")).toBeInTheDocument();
@@ -253,6 +386,14 @@ describe("App", () => {
   });
   it("configures Ollama without an API key", async () => {
     const ollama={...provider,id:"ollama",name:"Ollama",kind:"ollama",baseUrl:"http://localhost:11434/v1",defaultModel:"llama3.2",hasSecret:false}; invoke.mockImplementation((command:string)=>command==="list_providers"?Promise.resolve([ollama]):command==="list_provider_models"?Promise.resolve(["gemma3","llama3.2"]):responses(command)); const user=userEvent.setup(); page("/providers"); expect(await screen.findByText("Local")).toBeInTheDocument(); await user.click(screen.getByText("Add provider")); await user.selectOptions(screen.getByLabelText("Provider type"),"ollama"); expect(screen.getByLabelText("Display name")).toHaveValue("Ollama"); expect(screen.getByDisplayValue("http://localhost:11434/v1")).toBeInTheDocument(); expect(screen.getByDisplayValue("llama3.2")).toBeInTheDocument(); expect(screen.getByLabelText("API key")).not.toBeRequired(); expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder","Optional"); await user.click(screen.getByText("Load models")); await waitFor(()=>expect(document.querySelector('datalist option[value="gemma3"]')).toBeInTheDocument()); await user.click(screen.getByText("Save provider")); await waitFor(()=>expect(invoke).toHaveBeenCalledWith("save_provider",expect.objectContaining({provider:expect.objectContaining({kind:"ollama",name:"Ollama",defaultModel:"llama3.2"})})));
+  });
+  it("ignores pending log refresh results after unmount", async () => {
+    for (const fail of [false, true]) {
+      let complete!: (value: unknown) => void; let reject!: (error: Error) => void;
+      invoke.mockImplementation(command => command === "dashboard_stats" ? new Promise((resolve, rej) => { complete = resolve; reject = rej; }) : responses(command));
+      const view = page("/logs"); await act(async () => {}); view.unmount();
+      await act(async () => { if (fail) reject(new Error("offline")); else complete({ recent: [] }); });
+    }
   });
   it("shows and filters logs with friendly durations", async () => {
     const rows=[stat,{...stat,id:2,application:"Terminal",durationMs:30_000},{...stat,id:3,application:"Long task",durationMs:393_000},{...stat,id:4,application:"Minute task",durationMs:60_000}];

@@ -83,7 +83,7 @@ This output is separate from the statistics stored in SQLite and from optional c
 
 Headless mode stays in the foreground, so a service manager can start it, keep it running, and stop it. Use an absolute configuration path and run the service as the user who set up Agenthub.
 
-The service needs the correct home and configuration environment, plus access to that user's unlocked OS keyring. Keyring access depends on the operating system and login session; a background service may not be able to unlock it automatically. Do not put provider API keys in service arguments or TOML files.
+The service needs the correct home and configuration environment, plus access to that user's unlocked OS keyring. Headless mode cannot unlock the local vault and exits if the profile selects it; switch to the OS keyring in the desktop app first. Keyring access depends on the operating system and login session; a background service may not be able to unlock it automatically. Do not put provider API keys in service arguments or TOML files.
 
 ## What headless mode does not do
 

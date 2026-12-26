@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, AppWindow, BarChart3, Box, Check, Copy, KeyRound, Plus, Power, RefreshCw, Search, Server, Settings as SettingsIcon, ShieldCheck, Trash2, X } from "lucide-react";
+import { Activity, AppWindow, BarChart3, Box, Check, Copy, KeyRound, Plus, Power, RefreshCw, Search, Server, Settings as SettingsIcon, Trash2, X } from "lucide-react";
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import { api } from "./api";
-import type { Application, DashboardStats, Provider, ProviderKind, ProviderStatus, ProviderUsage } from "./types";
+import type { Application, CredentialStorageStatus, DashboardStats, Provider, ProviderKind, ProviderStatus, ProviderUsage } from "./types";
+import CredentialStorageDrawer, { openCredentialStorage, storageLabel, type DrawerRequest } from "./CredentialStorageDrawer";
 import SettingsPage from "./SettingsPage";
 import ApplicationDialog, { type ConnectionInput } from "./ApplicationDialog";
 import { connectionModelIds, connectionProviders, suggestedPrefix } from "./providerModels";
@@ -25,7 +26,16 @@ const providerNeedsKey = (kind: ProviderKind) => kind !== "ollama" && kind !== "
 
 function Layout() {
   const [version, setVersion] = useState("Loading version…");
+  const [credentialStatus, setCredentialStatus] = useState<CredentialStorageStatus>();
+  const [drawerRequest, setDrawerRequest] = useState<DrawerRequest>();
   useEffect(() => { api.version().then(value => setVersion(`Version ${value}`)).catch(() => setVersion("Version unavailable")); }, []);
+  useEffect(() => {
+    const refresh = () => { void api.credentialStorageStatus().then(setCredentialStatus).catch(() => setCredentialStatus(undefined)); };
+    const open = (event: Event) => setDrawerRequest((event as CustomEvent<DrawerRequest>).detail ?? { mode: "overview", returnToProvider: false });
+    refresh(); const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("credential-status-changed", refresh); window.addEventListener("open-credential-storage", open);
+    return () => { window.clearInterval(timer); window.removeEventListener("credential-status-changed", refresh); window.removeEventListener("open-credential-storage", open); };
+  }, []);
   return <div className="shell">
     <aside>
       <div className="brand"><div className="brand-mark"><Box size={20}/></div><div><b>agenthub</b><small>AI gateway</small></div></div>
@@ -36,10 +46,11 @@ function Layout() {
         <NavLink to="/logs"><Activity/>Request logs</NavLink>
         <NavLink to="/settings"><SettingsIcon/>Settings</NavLink>
       </nav>
-      <div className="secure"><ShieldCheck/><div><b>Local & secure</b><small>Secrets stay on this device</small></div></div>
+      <button className={`secure credential-trigger ${credentialStatus && credentialStatus.state !== "available" && credentialStatus.state !== "unknown" ? "credential-warning" : ""}`} onClick={() => setDrawerRequest({ mode: "overview", returnToProvider: false })} aria-label={`Credential storage: ${storageLabel(credentialStatus)}`}><KeyRound/><span><b>Credential storage</b><small>{storageLabel(credentialStatus)}</small></span></button>
       <div className="app-version">{version}</div>
     </aside>
     <main><Routes><Route path="/" element={<Dashboard/>}/><Route path="/applications" element={<Applications/>}/><Route path="/applications/:id/stats" element={<ApplicationStatsPage/>}/><Route path="/providers" element={<Providers/>}/><Route path="/providers/:id/stats" element={<ProviderStatsPage/>}/><Route path="/logs" element={<Logs/>}/><Route path="/settings" element={<SettingsPage/>}/></Routes></main>
+    {drawerRequest && <CredentialStorageDrawer status={credentialStatus} request={drawerRequest} onClose={() => setDrawerRequest(undefined)} onStatus={setCredentialStatus}/>}
   </div>;
 }
 
@@ -113,6 +124,7 @@ function Providers() {
     reloadStatuses(),
   ]).catch(e => setError(String(e))), [reloadStatuses]);
   useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { const refresh = () => { void reload(); }; window.addEventListener("credential-storage-updated", refresh); return () => window.removeEventListener("credential-storage-updated", refresh); }, [reload]);
   useEffect(() => { void api.settings().then(snapshot => setAutoCheckEnabled(snapshot.active.autoCheckAvailability)).catch(() => setAutoCheckEnabled(false)); }, []);
   const check = useCallback(async (id: string, clearError = true) => {
     if (clearError) setError("");
@@ -145,7 +157,9 @@ function Providers() {
   useEffect(() => { void api.applications().then(setApplications).catch(e => setError(String(e))); }, []);
   const affected = (id: string) => applications.filter(app => connectionProviders(app).some(binding => binding.providerId === id) || (!connectionProviders(app).length && items.find(provider => provider.id === id)?.isDefault));
   const remove = async (id: string) => { const names = affected(id).map(app => app.name).join(", "); if (confirm(`Delete this provider?${names ? ` Affected applications: ${names}. Explicit connections will need this provider removed or replaced; they will not silently fall back.` : ""} Connections following the global default will follow the next default.`)) { try { await api.deleteProvider(id); await reload(); } catch(e) { setError(String(e)); } } };
-  return <><Header title="Providers" subtitle="Manage credentials and model endpoints" action={<button className="primary" onClick={() => setEditing({})}><Plus/>Add provider</button>}/><ErrorBox message={error}/><p className="help provider-check-help">Auto check availability in Settings controls first-visit and after-save checks. Each check sends a short request and may use tokens or incur charges. Use the refresh icon for a manual check at any time. Checks do not test client connections, other models, or streaming.</p><div className="provider-list">{items.map(p => { const usage = stats.find(item => item.providerId === p.id); return <article key={p.id}><div className="provider-logo">{p.name.slice(0,2).toUpperCase()}</div><div className="provider-details grow"><div className="row provider-heading"><h3>{p.name}</h3><code className="badge">{p.prefix}/</code>{p.isDefault && <span className="badge">Default</span>}<ProviderCheck provider={p} status={statuses.find(status => status.providerId === p.id)} onCheck={() => void check(p.id)}/></div><p>{p.kind} · {p.prefix}/{p.defaultModel}</p><small>{p.baseUrl}</small></div><dl className="provider-stats"><div><dt>Total tokens</dt><dd>{number(usage?.totalTokens ?? 0)}</dd></div><div title={usage ? `Billing period: ${usage.periodStart} – ${usage.periodEnd} (UTC)` : undefined}><dt>Month tokens</dt><dd>{number(usage?.monthTokens ?? 0)}</dd></div></dl><div className="provider-actions"><span className={p.hasSecret || !providerNeedsKey(p.kind) ? "status good" : "status warn"}>{p.hasSecret ? "Key configured" : providerNeedsKey(p.kind) ? "No key" : "Local"}</span>{!p.isDefault && <button className="secondary" onClick={() => void api.setDefaultProvider(p.id).then(reload)}>Make default</button>}<Link className="icon" to={`/providers/${encodeURIComponent(p.id)}/stats`} aria-label={`Statistics for ${p.name}`} title="Provider statistics"><BarChart3/></Link><button className="icon" aria-label="Edit" onClick={() => setEditing(p)}><SettingsIcon/></button><button className="icon danger" aria-label="Delete" onClick={() => void remove(p.id)}><Trash2/></button></div></article>; })}</div>{!items.length && <Empty icon={Server} title="Add your first provider" text="Connect OpenAI, Anthropic, Google, Azure, AWS, OpenRouter, DeepSeek, Ollama, or any compatible endpoint."/>}{editing && <ProviderDialog provider={editing} providers={items} affected={editing.id ? affected(editing.id).map(app => app.name) : []} onClose={() => setEditing(undefined)} onSave={async p => { const saved = await api.saveProvider(p); setEditing(undefined); await reload(); if (autoCheckEnabled) void check(saved.id); }}/>}</>;
+  return <><Header title="Providers" subtitle="Manage credentials and model endpoints" action={<button className="primary" onClick={() => setEditing({})}><Plus/>Add provider</button>}/><ErrorBox message={error}/>
+    {items.length > 0 && applications.length === 0 && <div className="instruction">Next, give your AI tool a connection to Agenthub. <Link to="/applications">Connect an application</Link></div>}
+    <p className="help provider-check-help">Auto check availability in Settings controls first-visit and after-save checks. Each check sends a short request and may use tokens or incur charges. Use the refresh icon for a manual check at any time. Checks do not test client connections, other models, or streaming.</p><div className="provider-list">{items.map(p => { const usage = stats.find(item => item.providerId === p.id); return <article key={p.id}><div className="provider-logo">{p.name.slice(0,2).toUpperCase()}</div><div className="provider-details grow"><div className="row provider-heading"><h3>{p.name}</h3><code className="badge">{p.prefix}/</code>{p.isDefault && <span className="badge">Default</span>}<ProviderCheck provider={p} status={statuses.find(status => status.providerId === p.id)} onCheck={() => void check(p.id)}/></div><p>{p.kind} · {p.prefix}/{p.defaultModel}</p><small>{p.baseUrl}</small></div><dl className="provider-stats"><div><dt>Total tokens</dt><dd>{number(usage?.totalTokens ?? 0)}</dd></div><div title={usage ? `Billing period: ${usage.periodStart} – ${usage.periodEnd} (UTC)` : undefined}><dt>Month tokens</dt><dd>{number(usage?.monthTokens ?? 0)}</dd></div></dl><div className="provider-actions"><span className={p.credentialState === "inaccessible" ? "status warn" : p.hasSecret || !providerNeedsKey(p.kind) ? "status good" : "status warn"}>{p.credentialState === "inaccessible" ? "Storage unavailable" : p.hasSecret ? "Key configured" : providerNeedsKey(p.kind) ? "No key" : "Local"}</span>{!p.isDefault && <button className="secondary" onClick={() => void api.setDefaultProvider(p.id).then(reload)}>Make default</button>}<Link className="icon" to={`/providers/${encodeURIComponent(p.id)}/stats`} aria-label={`Statistics for ${p.name}`} title="Provider statistics"><BarChart3/></Link><button className="icon" aria-label="Edit" onClick={() => setEditing(p)}><SettingsIcon/></button><button className="icon danger" aria-label="Delete" onClick={() => void remove(p.id)}><Trash2/></button></div></article>; })}</div>{!items.length && <Empty icon={Server} title="Add your first provider" text="Connect OpenAI, Anthropic, Google, Azure, AWS, OpenRouter, DeepSeek, Ollama, or any compatible endpoint."/>}{editing && <ProviderDialog provider={editing} providers={items} affected={editing.id ? affected(editing.id).map(app => app.name) : []} onClose={() => setEditing(undefined)} onSave={async p => { const saved = await api.saveProvider(p); setEditing(undefined); await reload(); if (autoCheckEnabled) void check(saved.id); }}/>}</>;
 }
 
 function relativeCheckTime(checkedAt: string) {
@@ -180,18 +194,62 @@ function ProviderCheck({ provider, status, onCheck }: { provider: Provider; stat
 
 function ProviderDialog({ provider, providers, affected, onClose, onSave }: { provider: Partial<Provider>; providers: Provider[]; affected: string[]; onClose: () => void; onSave: (p: Omit<Provider,"hasSecret"> & { apiKey?: string }) => Promise<void> }) {
   const initialKind = provider.kind ?? "openai";
-  const [kind, setKind] = useState<ProviderKind>(initialKind), [name, setName] = useState(provider.name ?? "OpenAI"), [url, setUrl] = useState(provider.baseUrl ?? providerDefaults[initialKind].url), [model, setModel] = useState(provider.defaultModel ?? providerDefaults[initialKind].model), [key, setKey] = useState(""), [models, setModels] = useState<string[]>([]), [loadingModels, setLoadingModels] = useState(false), [modelError, setModelError] = useState("");
+  const [kind, setKind] = useState<ProviderKind>(initialKind), [name, setName] = useState(provider.name ?? "OpenAI"), [url, setUrl] = useState(provider.baseUrl ?? providerDefaults[initialKind].url), [model, setModel] = useState(provider.defaultModel ?? providerDefaults[initialKind].model), [keyEntered, setKeyEntered] = useState(false), [models, setModels] = useState<string[]>([]), [loadingModels, setLoadingModels] = useState(false), [modelError, setModelError] = useState("");
   const [prefix, setPrefix] = useState(provider.prefix ?? suggestedPrefix(initialKind, provider.name ?? "OpenAI", providers, provider.id)), [saveError, setSaveError] = useState(""), [checked, setChecked] = useState(false);
+  const keyInput = useRef<HTMLInputElement>(null);
+  const [storage, setStorage] = useState<CredentialStorageStatus>();
+  const [credential, setCredential] = useState({ hasSecret: provider.hasSecret, state: provider.credentialState });
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const next = await api.credentialStorageStatus();
+        if (!active) return;
+        setStorage(next);
+        if (next?.state === "available") setSaveError("");
+        if (provider.id) {
+          const providers = await api.providers();
+          const saved = providers.find(item => item.id === provider.id);
+          if (active && saved) setCredential({ hasSecret: saved.hasSecret, state: saved.credentialState });
+        }
+      } catch { /* Keep the last known status; a save reports actionable errors. */ }
+    };
+    void refresh();
+    window.addEventListener("credential-storage-updated", refresh);
+    return () => { active = false; window.removeEventListener("credential-storage-updated", refresh); };
+  }, [provider.id]);
+  const storageUnavailable = credential.state === "inaccessible" || Boolean(storage && storage.state !== "available" && storage.state !== "unknown");
   const changeKind = (next: ProviderKind) => { const nextName = next === "compatible" ? "Custom provider" : next[0].toUpperCase() + next.slice(1); setKind(next); setName(nextName); setPrefix(suggestedPrefix(next, nextName, providers, provider.id)); setUrl(providerDefaults[next].url); setModel(providerDefaults[next].model); setModels([]); setModelError(""); setChecked(false); };
-  const value = () => ({ id: provider.id ?? "", name: name.trim(), kind, prefix, baseUrl: url.replace(/\/$/, ""), defaultModel: model.trim(), isDefault: provider.isDefault ?? false, apiKey: key || undefined });
+  const value = () => ({ id: provider.id ?? "", name: name.trim(), kind, prefix, baseUrl: url.replace(/\/$/, ""), defaultModel: model.trim(), isDefault: provider.isDefault ?? false, apiKey: keyInput.current?.value || undefined });
   const loadModels = async (refresh?: boolean) => { setLoadingModels(true); setModelError(""); setChecked(false); try { setModels(await api.providerModels(value(), refresh)); setChecked(true); } catch(e) { setModelError(String(e)); } finally { setLoadingModels(false); } };
   const save = async () => {
     setSaveError(""); setModelError("");
     if (providers.some(item => item.id !== provider.id && item.prefix.toLowerCase() === prefix.toLowerCase())) { setSaveError("This prefix is already used by another provider"); return; }
     if (provider.prefix && prefix !== provider.prefix && !confirm(`Changing ${provider.prefix}/ to ${prefix}/ breaks existing prefixed model IDs.${affected.length ? ` Affected applications: ${affected.join(", ")}.` : ""} Continue?`)) return;
-    try { await onSave(value()); } catch(error) { setSaveError(String(error)); }
+    try { await onSave(value()); } catch(error) {
+      setSaveError(String(error));
+      try { setStorage(await api.credentialStorageStatus()); } catch { /* Retain the save error. */ }
+    }
   };
-  return <Modal title={provider.id ? "Edit provider" : "Add provider"} onClose={onClose}><form onSubmit={e => { e.preventDefault(); void save(); }}><div className="two"><label>Provider type<select value={kind} onChange={e => changeKind(e.target.value as ProviderKind)}>{Object.keys(providerDefaults).map(k => <option key={k} value={k}>{k[0].toUpperCase()+k.slice(1)}</option>)}</select></label><label>Display name<input required value={name} onChange={e => setName(e.target.value)}/></label></div><label>Model prefix<input required pattern="[a-z0-9][a-z0-9-]*" maxLength={64} value={prefix} onChange={event => setPrefix(event.target.value)}/></label><p className="help">Public model ID: <code>{prefix}/{model || "model-id"}</code>. Unique across providers; lowercase letters, digits and hyphens.</p>{provider.prefix && prefix !== provider.prefix && <div className="instruction">Changing this prefix breaks existing prefixed model names. {affected.length} application connections affected.</div>}<label>Base URL<input required type="url" value={url} onChange={e => { setUrl(e.target.value); setChecked(false); }}/></label><label>API key<input required={!provider.hasSecret && providerNeedsKey(kind)} type="password" value={key} onChange={e => { setKey(e.target.value); setChecked(false); }} placeholder={provider.hasSecret ? "Leave blank to keep existing key" : providerNeedsKey(kind) ? "Paste API key" : "Optional"}/></label><label>Default model<input required list="provider-models" value={model} onChange={e => setModel(e.target.value)}/><datalist id="provider-models">{models.map(item => <option key={item} value={item}/>)}</datalist></label><div className="row"><button type="button" className="secondary" onClick={() => void loadModels()} disabled={loadingModels || (providerNeedsKey(kind) && !provider.hasSecret && !key)}>{loadingModels ? "Loading models…" : "Load models"}</button>{checked && <button type="button" className="secondary" onClick={() => void loadModels(true)}>Refresh models</button>}</div><p role="status" className="help">{checked ? "Model catalog available · cached for up to 5 minutes" : "Connection not checked. Catalog availability does not guarantee model or endpoint access."}</p><ErrorBox message={modelError || saveError}/><div className="instruction"><KeyRound/><span>{providerDefaults[kind].hint} Keys are stored in your operating system keyring.</span></div><DialogActions onClose={onClose} label="Save provider"/></form></Modal>;
+  return <Modal title={provider.id ? "Edit provider" : "Add provider"} onClose={onClose}><form onSubmit={e => { e.preventDefault(); void save(); }}>
+    <div className="two"><label>Provider type<select value={kind} onChange={e => changeKind(e.target.value as ProviderKind)}>{Object.keys(providerDefaults).map(k => <option key={k} value={k}>{k[0].toUpperCase()+k.slice(1)}</option>)}</select></label><label>Display name<input required value={name} onChange={e => setName(e.target.value)}/></label></div>
+    <label>Model prefix<input required pattern="[a-z0-9][a-z0-9-]*" maxLength={64} value={prefix} onChange={event => setPrefix(event.target.value)}/></label>
+    <p className="help">Public model ID: <code>{prefix}/{model || "model-id"}</code>. Unique across providers; lowercase letters, digits and hyphens.</p>
+    {provider.prefix && prefix !== provider.prefix && <div className="instruction">Changing this prefix breaks existing prefixed model names. {affected.length} application connections affected.</div>}
+    <label>Base URL<input required type="url" value={url} onChange={e => { setUrl(e.target.value); setChecked(false); }}/></label>
+    <label>API key<input required={!credential.hasSecret && credential.state !== "inaccessible" && providerNeedsKey(kind)} type="password" ref={keyInput} onChange={e => { setKeyEntered(Boolean(e.target.value)); setChecked(false); }} placeholder={credential.state === "inaccessible" ? "Storage unavailable; leave blank to keep existing key" : credential.hasSecret ? "Leave blank to keep existing key" : providerNeedsKey(kind) ? "Paste API key" : "Optional"}/></label>
+    {(providerNeedsKey(kind) || keyEntered) && <div className="provider-storage-help"><p className="help">{storage?.backend === "localVault" ? "Keys are saved in your password-protected local vault." : "Keys are saved securely in your OS keyring by default."} {storage && storageLabel(storage)}</p><button className="secondary" type="button" onClick={() => openCredentialStorage()}>Change storage</button></div>}
+    <label>Default model<input required list="provider-models" value={model} onChange={e => setModel(e.target.value)}/><datalist id="provider-models">{models.map(item => <option key={item} value={item}/>)}</datalist></label>
+    <div className="row"><button type="button" className="secondary" onClick={() => void loadModels()} disabled={loadingModels || (providerNeedsKey(kind) && !credential.hasSecret && !keyEntered)}>{loadingModels ? "Loading models…" : "Load models"}</button>{checked && <button type="button" className="secondary" onClick={() => void loadModels(true)}>Refresh models</button>}</div>
+    <p role="status" className="help">{checked ? "Model catalog available · cached for up to 5 minutes" : "Connection not checked. Catalog availability does not guarantee model or endpoint access."}</p>
+    <ErrorBox message={modelError || saveError}/>
+    {storageUnavailable && (providerNeedsKey(kind) || keyEntered) && <div className="provider-storage-recovery">
+      <p>Credential storage is locked or unavailable. Your provider details and entered key stay in this form while you fix it.</p>
+      <div className="drawer-actions"><button type="button" className="secondary" onClick={() => openCredentialStorage()}>Retry access</button><button type="button" className="secondary" onClick={() => openCredentialStorage("help")}>Unlock help</button><button type="button" className="secondary" onClick={() => openCredentialStorage(storage?.vaultExists ? "unlock" : "create")}>Use a password-protected vault</button></div>
+    </div>}
+    <div className="instruction"><KeyRound/><span>{providerDefaults[kind].hint} Keys are stored in the selected credential storage.</span></div>
+    <DialogActions onClose={onClose} label="Save provider"/>
+  </form></Modal>;
 }
 
 function Logs() {

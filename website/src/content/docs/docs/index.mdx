@@ -24,7 +24,8 @@ connects through its own private address on your computer.
 This makes it easier to change providers, control which models each tool can
 use, revoke one tool without disrupting the others, and understand usage and
 errors in one place. Provider credentials stay in your operating system's
-secure keyring rather than being scattered across application settings.
+keyring by default, or in your selected password-protected local vault, rather
+than being scattered across application settings.
 
 ## Set up your gateway
 
@@ -50,7 +51,7 @@ Look up supported endpoints, configuration settings, storage behavior, and curre
 <CardGrid>
   <LinkCard title="API endpoints" description="Find the OpenAI-compatible routes and supported request types." href="./reference/endpoints/" />
   <LinkCard title="Configuration" description="Review server, privacy, and retention settings in config.toml." href="./reference/configuration/" />
-  <LinkCard title="Privacy and storage" description="See what is stored in SQLite, the keyring, and optional conversation logs." href="./reference/privacy-and-storage/" />
+  <LinkCard title="Privacy and storage" description="See what is stored in SQLite, credential storage, and optional conversation logs." href="./reference/privacy-and-storage/" />
   <LinkCard title="Limitations" description="Check provider adaptation, streaming support, and other current boundaries." href="./reference/limitations/" />
 </CardGrid>
 

@@ -1,10 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Application, ApplicationStats, DashboardStats, Provider, ProviderStats, ProviderStatus, ProviderUsage, Settings, SettingsValues } from "./types";
+import type { Application, ApplicationStats, CredentialStorageStatus, DashboardStats, Provider, ProviderStats, ProviderStatus, ProviderUsage, Settings, SettingsValues } from "./types";
 import { createDemoApi, demoApi } from "./demoApi";
 
 export interface AgenthubApi {
   version(): Promise<string>;
+  credentialStorageStatus(): Promise<CredentialStorageStatus>;
+  verifyOsKeyring(): Promise<CredentialStorageStatus>;
+  createLocalVault(password: string, reset: boolean): Promise<CredentialStorageStatus>;
+  unlockLocalVault(password: string): Promise<CredentialStorageStatus>;
+  lockLocalVault(): Promise<CredentialStorageStatus>;
+  selectOsKeyring(): Promise<CredentialStorageStatus>;
   providers(): Promise<Provider[]>;
   saveProvider(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }): Promise<Provider>;
   providerModels(provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean): Promise<string[]>;
@@ -28,8 +34,14 @@ export interface AgenthubApi {
 
 export const tauriApi: AgenthubApi = {
   version: () => invoke<string>("app_version"),
-  providers: () => invoke<Provider[]>("list_providers"),
-  saveProvider: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<Provider>("save_provider", { provider }),
+  credentialStorageStatus: () => invoke<CredentialStorageStatus>("credential_storage_status"),
+  verifyOsKeyring: () => invoke<CredentialStorageStatus>("verify_os_keyring"),
+  createLocalVault: (password, reset) => invoke<CredentialStorageStatus>("create_local_vault", { password, reset }),
+  unlockLocalVault: password => invoke<CredentialStorageStatus>("unlock_local_vault", { password }),
+  lockLocalVault: () => invoke<CredentialStorageStatus>("lock_local_vault"),
+  selectOsKeyring: () => invoke<CredentialStorageStatus>("select_os_keyring"),
+  providers: () => invoke<Provider[]>("list_providers").finally(() => window.dispatchEvent(new Event("credential-status-changed"))),
+  saveProvider: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }) => invoke<Provider>("save_provider", { provider }).finally(() => window.dispatchEvent(new Event("credential-status-changed"))),
   providerModels: (provider: Omit<Provider, "hasSecret"> & { apiKey?: string }, refresh?: boolean) => invoke<string[]>("list_provider_models", refresh === undefined ? { provider } : { provider, refresh }),
   providerStatuses: () => invoke<ProviderStatus[]>("list_provider_statuses"),
   checkProviderStatus: (id: string) => invoke<ProviderStatus>("check_provider_status", { id }),

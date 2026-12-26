@@ -7,7 +7,9 @@ import DocScreenshot from "../../../../components/DocScreenshot.astro";
 
 | Location | Contents |
 | --- | --- |
-| OS keyring | Provider API credentials |
+| OS keyring | Provider API credentials when selected (default) |
+| `<data folder>/credentials.vault` | Password-encrypted provider API credentials when the local vault is used |
+| `<data folder>/credential-backend` | Selected credential storage backend (no secrets) |
 | `~/.agenthub/agenthub.db` | Provider metadata, applications, and request statistics |
 | `config.toml` in the platform configuration directory | Advanced server, privacy, and retention settings |
 | `~/.agenthub/conversations/*.jsonl` | Optional request and response bodies (unless a custom folder is configured) |
@@ -18,7 +20,7 @@ The paths above are defaults. `--config /path/to/config.toml` selects a differen
 
 ## Profile identities and backups
 
-New custom folders receive a generated UUID in `.profile-id`, which selects a separate OS-keyring namespace. Default storage preserves existing credentials in the `agenthub` namespace. Moving the whole data folder preserves its identity and credential namespace; credentials themselves remain in the OS keyring and are not included in a filesystem backup. Transferring data to another machine may require re-entering provider credentials.
+New custom folders receive a generated UUID in `.profile-id`, which selects a separate OS-keyring namespace. Default storage preserves existing credentials in the `agenthub` namespace. Moving the whole data folder preserves its identity and credential namespace. OS-keyring credentials are not included in a filesystem backup; an encrypted local vault is included if present and requires its password and the original profile identity. Transferring data may require re-entering provider credentials.
 
 Back up the identity together with the database, while Agenthub is stopped or using a consistent SQLite backup. Do not delete or regenerate `.profile-id`. A custom folder with a database but no identity is rejected; restore the original marker. Invalid or symlinked identity files are also rejected.
 

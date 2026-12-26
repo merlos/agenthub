@@ -20,7 +20,7 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "A local AI gateway for desktop applications",
-    "longDescription": "Agenthub gives desktop applications isolated OpenAI-compatible endpoints and keeps provider credentials in the operating system keyring.",
+    "longDescription": "Agenthub gives desktop applications isolated OpenAI-compatible endpoints and stores provider credentials in the OS keyring or a password-protected local vault.",
     "copyright": "Copyright © Agenthub contributors",
     "license": "GPL-3.0-or-later",
     "licenseFile": "../LICENSE",

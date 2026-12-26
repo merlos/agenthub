@@ -16,6 +16,6 @@ description: Current capability boundaries and expected behavior.
 - Automatic and manual provider checks test only a short non-streaming chat request to the saved default model; they may consume quota or incur charges and do not verify client configuration, application policies, other models, or streaming. Some models may reject the test parameters or return an unverifiable response even when other requests work.
 - Aggregate model discovery fails if any required catalog is unavailable; partial model lists and automatic fallback are not supported.
 - Configuration file changes require an application restart.
-- Headless mode runs an existing desktop configuration; it does not provide setup or management commands. OS keyring access is still required for providers with credentials.
+- Headless mode runs an existing desktop configuration; it does not provide setup or management commands. It cannot unlock the local vault; select OS-keyring storage and make it accessible to the headless process.
 
 Capability errors are returned explicitly rather than sending a known-invalid upstream request.
