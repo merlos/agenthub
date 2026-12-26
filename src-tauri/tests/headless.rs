@@ -31,6 +31,11 @@ fn setup(home: &std::path::Path, port: u16, upstream_port: u16) {
     assert!(String::from_utf8_lossy(&empty.stderr).contains("No enabled applications"));
     let db = Connection::open(home.join(".agenthub/agenthub.db")).unwrap();
     db.execute("INSERT INTO providers(id,name,kind,base_url,default_model,is_default,prefix) VALUES('p','Local','compatible',?1,'test-model',1,'local')", params![format!("http://127.0.0.1:{upstream_port}/v1")]).unwrap();
+    db.execute(
+        "INSERT INTO anonymous_providers(provider_id) VALUES('p')",
+        [],
+    )
+    .unwrap();
     db.execute("INSERT INTO applications(id,name,port,api_key,provider_id,enabled) VALUES('a','Editor',?1,'private-client-key','p',1)", params![port]).unwrap();
 }
 
@@ -237,6 +242,11 @@ async fn custom_profiles_run_concurrently_with_separate_models_and_statistics() 
         let db = Connection::open(home.path().join(name).join("agenthub.db")).unwrap();
         // Deliberately reuse provider/application IDs across folders.
         db.execute("INSERT INTO providers(id,name,kind,base_url,default_model,is_default,prefix) VALUES('p',?1,'compatible','http://127.0.0.1:1/v1',?2,1,'local')", params![name, format!("{name}-model")]).unwrap();
+        db.execute(
+            "INSERT INTO anonymous_providers(provider_id) VALUES('p')",
+            [],
+        )
+        .unwrap();
         db.execute("INSERT INTO applications(id,name,port,api_key,provider_id,enabled) VALUES('a',?1,?2,'client-key','p',1)", params![name, port]).unwrap();
         profiles.push((name, port, config));
     }
