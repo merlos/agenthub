@@ -164,7 +164,9 @@ OPENAI_API_KEY=ah_...
 ```
 
 Every application has its own port and key. Provider keys are stored in the
-operating system keyring and are never returned to the frontend.
+operating system keyring by default, or in an explicitly selected password-protected
+local vault, and are never returned to the frontend. The vault starts locked after
+restart and cannot be unlocked in headless mode.
 
 Advanced settings are in `~/.config/agenthub/config.toml` on Linux (the
 platform configuration directory is used on macOS and Windows).

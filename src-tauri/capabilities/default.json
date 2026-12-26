@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default application capability",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://merlos.github.io/agenthub/docs/guides/credential-storage/" }, { "url": "https://merlos.github.io/agenthub/docs/guides/credential-storage/#linux" }, { "url": "https://merlos.github.io/agenthub/docs/guides/credential-storage/#macos" }, { "url": "https://merlos.github.io/agenthub/docs/guides/credential-storage/#windows" }, { "url": "https://merlos.github.io/agenthub/docs/guides/credential-storage/#os-keyring-troubleshooting" }] }]
 }

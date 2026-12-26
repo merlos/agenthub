@@ -4,6 +4,27 @@ import { createDemoApi, demoApi } from "./demoApi";
 import type { Provider } from "./types";
 
 describe("demo api", () => {
+  it("models explicit credential storage and locking without saving passwords", async () => {
+    const api = createDemoApi();
+    expect(await api.credentialStorageStatus()).toMatchObject({ backend: "osKeyring", state: "available" });
+    await api.verifyOsKeyring();
+    await expect(api.createLocalVault("", false)).rejects.toThrow("password");
+    await expect(api.unlockLocalVault("")).rejects.toThrow("unlock");
+    await api.createLocalVault("test", false);
+    expect((await api.providers())[0]).toMatchObject({ hasSecret: false, credentialState: "missing" });
+    await expect(api.createLocalVault("test", false)).rejects.toThrow("already exists");
+    await api.saveProvider({ ...(await api.providers())[0], apiKey: "fake" });
+    await api.saveProvider((await api.providers()).find(provider => provider.id === "demo-openai")!);
+    expect((await api.providers()).find(provider => provider.id === "demo-openai")).toMatchObject({ hasSecret: true, credentialState: "available" });
+    await api.lockLocalVault();
+    expect((await api.providers())[0].credentialState).toBe("inaccessible");
+    await expect(api.saveProvider({ ...(await api.providers())[0], apiKey: "fake" })).rejects.toThrow("locked");
+    await api.unlockLocalVault("test");
+    await api.selectOsKeyring();
+    expect((await api.providers())[0].hasSecret).toBe(true);
+    await api.createLocalVault("new", true);
+    expect((await api.providers())[0].hasSecret).toBe(false);
+  });
   it("uses the previous billing month before the start day and clamps short months", async () => {
     vi.useFakeTimers();
     try {
@@ -19,6 +40,7 @@ describe("demo api", () => {
   });
   it("starts onboarding empty without altering the populated demo", async () => {
     const onboarding = createDemoApi(true);
+    expect(await onboarding.credentialStorageStatus()).toMatchObject({ state: "unknown", readVerified: false, writeVerified: false, checkedAt: null });
     expect(await onboarding.providers()).toEqual([]);
     expect(await onboarding.applications()).toEqual([]);
     expect(await onboarding.providerUsage()).toEqual([]);
@@ -27,6 +49,7 @@ describe("demo api", () => {
     });
     const input = { id: "", name: "Onboarding OpenAI", kind: "openai" as const, prefix: "oai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini", isDefault: false };
     const first = await onboarding.saveProvider({ ...input, apiKey: "not-a-real-key" });
+    expect(await onboarding.credentialStorageStatus()).toMatchObject({ state: "available", writeVerified: true });
     expect(first).toMatchObject({ id: "demo-provider-1", isDefault: true, hasSecret: true });
     expect(first).not.toHaveProperty("apiKey");
     expect(await onboarding.providerUsage()).toMatchObject([{ totalTokens: 0, monthTokens: 0 }]);

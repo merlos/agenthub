@@ -9,7 +9,7 @@ Application endpoints bind only to loopback addresses. Remote exposure is outsid
 
 ## Provider credentials
 
-Provider secrets are stored in the operating system keyring. They are never stored in SQLite, TOML configuration, conversation logs, frontend state, or command responses. Existing keys are write-only in the UI.
+Provider secrets are stored in the operating system keyring by default, or in an explicitly selected password-protected local vault. They are never stored in plaintext in SQLite, TOML configuration, or conversation logs, and saved provider keys are not returned to the frontend. The vault is locked after restart and its password cannot be recovered. See [Credential storage](../../guides/credential-storage/) for the security tradeoffs.
 
 ## Stored data
 

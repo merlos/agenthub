@@ -34,6 +34,7 @@ export default defineConfig({
           items: [
             { label: "Applications", slug: "docs/guides/applications" },
             { label: "Providers", slug: "docs/guides/providers" },
+            { label: "Credential storage", slug: "docs/guides/credential-storage" },
             { label: "Statistics", slug: "docs/guides/statistics" },
             { label: "Request logs", slug: "docs/guides/request-logs" }
           ]

@@ -30,5 +30,12 @@ describe("api", () => {
     await api.saveSettings("rev", settings);
     expect(invoke).toHaveBeenCalledWith("save_settings", { revision: "rev", settings });
     expect(await api.chooseDirectory()).toBe("/chosen");
+    await api.credentialStorageStatus(); await api.verifyOsKeyring(); await api.createLocalVault("password", false); await api.unlockLocalVault("password"); await api.lockLocalVault(); await api.selectOsKeyring();
+    expect(invoke).toHaveBeenCalledWith("credential_storage_status");
+    expect(invoke).toHaveBeenCalledWith("verify_os_keyring");
+    expect(invoke).toHaveBeenCalledWith("create_local_vault", { password: "password", reset: false });
+    expect(invoke).toHaveBeenCalledWith("unlock_local_vault", { password: "password" });
+    expect(invoke).toHaveBeenCalledWith("lock_local_vault");
+    expect(invoke).toHaveBeenCalledWith("select_os_keyring");
   });
 });
